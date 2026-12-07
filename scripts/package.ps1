@@ -29,8 +29,9 @@ $excludeDirs = @(
   '.pnpm-store',
   'outputs',
   'smoke-shots',
-  '.tmp',
-  '.git'
+  '.tmp'
+  # Keep .git so an unpacked deployment can later use "一键更新项目.bat" / git pull.
+  # Git credentials are stored in Windows Credential Manager, never inside this folder.
 )
 
 # 不打包的文件：日志、临时输出。
