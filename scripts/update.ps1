@@ -1,5 +1,8 @@
 # Updates a deployed checkout from GitHub. Local sheets, images, profiles and runs are untouched.
-param()
+param(
+  # Optional Clash/Git proxy, for example: http://127.0.0.1:7897
+  [string]$Proxy
+)
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,9 +29,22 @@ if ($changed) {
 
 $before = (& git rev-parse HEAD).Trim()
 Write-Host "Pulling updates from $remote ..."
-& git pull --ff-only origin main
+
+# GitHub connections through some local proxy clients are reset while using HTTP/2.
+# Use HTTP/1.1 for this one pull without changing the user's global Git configuration.
+$gitArgs = @('-c', 'http.version=HTTP/1.1')
+if ($Proxy) {
+  if ($Proxy -notmatch '^https?://[^\s/]+') { Fail 'Proxy must look like http://127.0.0.1:7897' }
+  $gitArgs += @('-c', "http.proxy=$Proxy", '-c', "https.proxy=$Proxy")
+  Write-Host "Using the supplied local proxy: $Proxy"
+}
+$gitArgs += @('pull', '--ff-only', 'origin', 'main')
+& git @gitArgs
 if ($LASTEXITCODE -ne 0) {
-  Fail 'Pull failed. Check the network, GitHub sign-in and repository access. See details above.'
+  if (-not $Proxy) {
+    Fail 'Pull failed because the GitHub connection was reset. Select a working Clash node and run: 一键更新项目.bat -Proxy http://127.0.0.1:7897'
+  }
+  Fail 'Pull failed. Check the proxy address, Clash node, GitHub sign-in and repository access. See details above.'
 }
 
 $after = (& git rev-parse HEAD).Trim()
