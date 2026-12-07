@@ -20,6 +20,8 @@ pnpm start            # 启动控制台 http://127.0.0.1:8787
 
 Windows 上不用敲命令：装好依赖后，双击项目根目录的 `启动控制台.bat`。它会检查 Node 和依赖，前端比源码旧时自动重新构建，在后台启动控制台并打开浏览器，关掉窗口服务也不会停。控制台已经在运行时，它只会再打开一次页面。`停止控制台.bat` 用来停止，有任务在跑或开着实时会话时会先问一声。两个脚本都能带参数：`启动控制台.bat -Port 8788`、`启动控制台.bat -NoBrowser`、`停止控制台.bat -Force`。桌面快捷方式：运行 `powershell -ExecutionPolicy Bypass -File scripts\shortcuts.ps1`，会生成“Webspider 控制台”和“Webspider 停止”，项目挪了位置后重新运行一次，加 `-Remove` 删除。服务日志在 `.server.log` 和 `.server.err.log`，临时文件放在项目里的 `.tmp/`，系统盘空间紧张时也能运行。
 
+从 GitHub 获取新版本时，双击根目录的 `一键更新项目.bat`。它会执行安全的 `git pull --ff-only origin main`，保留本机的表格、图片、登录态和运行记录；依赖变化时会自动更新依赖并重新构建。更新期间不会强行中断正在运行的任务；更新完成后，先双击 `停止控制台.bat`，再双击 `启动控制台.bat` 使新版本生效。
+
 浏览器：优先用 Playwright 自带的 Chromium，其次用 Playwright 缓存目录里最新的 `chromium-*`，最后用系统 Chrome 或 Edge。没有可用浏览器时运行 `node node_modules/playwright/cli.js install chromium`，或用环境变量指定。
 
 ```powershell
