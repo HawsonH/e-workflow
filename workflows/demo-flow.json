@@ -1,0 +1,44 @@
+{
+  "name": "demo-flow",
+  "inputs": {},
+  "nodes": [
+    {
+      "id": "list",
+      "task": "demo-list.yaml",
+      "join": "all",
+      "inputs": {},
+      "x": 40,
+      "y": 110
+    },
+    {
+      "id": "form",
+      "task": "demo-form.yaml",
+      "join": "all",
+      "inputs": {
+        "text": "{{list.first.title}}"
+      },
+      "x": 340,
+      "y": 40
+    },
+    {
+      "id": "fallback",
+      "task": "demo-login.yaml",
+      "join": "all",
+      "inputs": {},
+      "x": 340,
+      "y": 190
+    }
+  ],
+  "edges": [
+    {
+      "from": "list",
+      "to": "form",
+      "when": "success"
+    },
+    {
+      "from": "list",
+      "to": "fallback",
+      "when": "failure"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+name: 表格图片清洗
+description: 读取 sheets 文件夹里的 .xlsx，不打开浏览器。按名称列、进货价列、图片列把每一行整理成一条记录，图片另存到本次运行的 downloads 目录。输出 rowsFile，交给下游的"识图比价"节点用。
+
+# nameColumn / costColumn / imageColumn 可以写表头文字，也可以写列字母（A、G 这种 1~2 个字母）。
+# 三项都写表头文字时，先按表头找列；找不到、且写的是列字母时按字母取；三项都写字母时不找表头，整张分表当数据区。
+# sheet 留 "*" 表示处理所有分表；写具体分表名时，找不到列会直接报错，"*" 模式下只记警告并跳过那张表。
+#
+# 下面是按表头文字取列的例子（适合"七遇集团现货货盘表"这类有表头的表）：
+#   nameColumn: 产品名称
+#   costColumn: 售价
+#   imageColumn: 产品图片
+#
+# 没有表头、或表头文字对不上时，改用列字母（适合"供应链货源"这类纯数据表，比如名称在 A 列、进货价在 G 列、图片在 B 列）：
+#   nameColumn: A
+#   costColumn: G
+#   imageColumn: B
+inputs:
+  book: { label: 表格文件, pick: workbook }
+  tab: { label: 分表, pick: worksheet, of: book }
+  nameCol: { label: 名称列, pick: column, of: tab, default: 产品名称 }
+  costCol: { label: 进货价列, pick: column, of: tab, default: 售价 }
+  imageCol: { label: 图片列, pick: column, of: tab, default: 产品图片 }
+  rows: { label: 要采集的行, pick: rows, of: tab, default: all }
+
+sheetImages:
+  file: "${input.book}"
+  sheet: "${input.tab}"
+  nameColumn: "${input.nameCol}"
+  costColumn: "${input.costCol}"
+  imageColumn: "${input.imageCol}"
+  rows: "${input.rows}"

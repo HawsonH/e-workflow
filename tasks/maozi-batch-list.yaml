@@ -1,0 +1,53 @@
+name: 毛子ERP批量上架
+site: maozierp
+description: 把上一个节点复核通过的商品，一次性从毛子ERP收藏夹上架到 Ozon，并用 ERP 自己的"上架记录"核对结果。先在任务页登录 ozon.maozierp.com，保存为 maozierp。
+
+# 节点 3：把上一个节点复核通过的商品，一次性从毛子ERP收藏夹上架到 Ozon，并用 ERP 自己的"上架记录"核对结果。
+#
+# 登录：先在"任务"页点"登录站点"登录 ozon.maozierp.com，保存为 maozierp。店铺和仓库是登录后从账号里读出来的下拉，不用手输。
+#
+# sku       要上架的商品，多个用逗号、分号或空格隔开，不能留空。工作流里接 {{ozon.all.sku}}，
+#           只有节点 2 里人工点了"收藏"的商品才会过来，跳过的不会。
+# finalButton  默认 "确定上架到Ozon"，真的上架，这是唯一不可撤回的一步。改成 "取 消" 则整套照走
+#           （勾选、选店铺、生成货号、填价格、截图），最后关掉弹窗，什么都不提交。只接受这两个值，写错会直接报错，不会点到别的按钮。
+# 结果：每个 SKU 一行：上架成功 / 已上架 / 上架失败 / 未确认 / 未找到 / 演练未提交。
+#       只要有一个 SKU 没上架成功，整个节点就算失败，原因写在错误信息里；不会再因为"弹窗关了"就报成功。
+inputs:
+  sku: { label: 要上架的商品 SKU, description: "多个用逗号、分号或空格隔开，不能留空；工作流里接 {{ozon.all.sku}}，自动取上一个节点复核通过的商品。" }
+  shop: { label: 上架店铺, pick: shop }
+  warehouse: { label: 仓库, description: 所选店铺名下的仓库。, default: "不选择仓库", pick: warehouse, of: shop }
+  priceFactor: { label: 售价倍数, description: 售价 = 原售价 x 这个倍数。, type: number, min: 0.01, max: 1000, default: 3 }
+  strikeFactor: { label: 划线价倍数, description: 划线价 = 原售价 x 这个倍数，必须大于售价的倍数。, type: number, min: 0.01, max: 1000, default: 4.5 }
+  finalButton: { label: 最后点击的按钮, description: 确定上架到Ozon = 真正上架，不可撤回；取 消 = 只演练不提交。, type: choice, options: ["确定上架到Ozon", "取 消"], default: "确定上架到Ozon" }
+
+# 真实店铺账户上架：默认显示浏览器窗口，方便你看到每一步点击；运行中可在控制台实时画面查看，并随时点击"取消"中断。
+headless: false
+
+# profile 引用的是 Playwright storageState（cookie 登录态），和 ozon 节点的 ext-profiles/ 持久化浏览器配置是两套不同的东西。
+profile: maozierp
+
+start: https://ozon.maozierp.com/#/product/favorite
+
+# 所有页面操作都在 erpList 这一步里（apps/server/src/erp-listing.ts），选择器已在真实的 ozon.maozierp.com 上核对过（2026-11-28/29）：
+#  - 收藏夹是 vxe-table。固定的"操作"列会把每一行再画一遍，所以只读滚动区（.vxe-table--main-wrapper）。
+#  - 列按位置定位：第 1 列复选框，第 4 列 SKU，第 8 列"上架状态"。复选框不是 <input>，是 .vxe-cell--checkbox。
+#  - 勾选状态不跨分页保留，所以一批商品必须在同一页勾完。每页改成 20 条；目标商品分散在几页时，分几轮提交，最多 5 轮。
+#  - 弹窗根节点是 .follow-listing-modal。打开时已经勾了一家店铺，先全部取消，再只勾要的那一家，所以结果不依赖弹窗的初始状态。
+#  - 弹窗里每个商品一行：第 4 列"原售价"（人民币），第 5 列"我的售价"，第 6 列"我的划线价"。
+#    每一行按自己的原售价乘倍数：售价保留两位小数，划线价取整。划线价必须大于售价，否则弹窗会报"请完善表单信息"。
+#  - "一键生成"货号只点一次，会给所有行生成。
+#  - 核对：点了"确定上架到Ozon"之后，每 5 秒查一次 ERP 的上架记录（最多 90 秒），只认这一次运行之后新出现的、状态为 all_imported 的记录。
+steps:
+  - waitFor: ".vxe-table--main-wrapper tr.vxe-body--row"
+  - erpList:
+      skus: "${input.sku}"
+      shop: "${input.shop}"
+      warehouse: "${input.warehouse}"
+      priceFactor: "${input.priceFactor}"
+      strikeFactor: "${input.strikeFactor}"
+      finalButton: "${input.finalButton}"
+
+limits:
+  timeout: 30000
+  # 最后一步点了就不能撤回，不能因为超时重试而点两次。
+  retries: 0

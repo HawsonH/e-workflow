@@ -1,0 +1,8 @@
+name: SKU 数据库检查
+description: 检查已经上架的 SKU，并确认是否继续上架。
+inputs:
+  source: { label: 选品运行 ID }
+  shop: { label: 目标店铺 }
+skuCheck:
+  source: "${input.source}"
+  shop: "${input.shop}"

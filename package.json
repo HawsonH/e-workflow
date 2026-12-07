@@ -1,0 +1,49 @@
+{
+  "name": "webspider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Playwright browser controller and batch scraping console",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "cli": "tsx apps/server/src/cli.ts",
+    "server": "tsx apps/server/src/cli.ts server",
+    "fixture": "tsx tests/fixture-server.ts",
+    "dev:web": "vite --config apps/web/vite.config.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build --config apps/web/vite.config.ts",
+    "start": "tsx apps/server/src/cli.ts server",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@fastify/static": "^8.0.0",
+    "@fastify/websocket": "^11.0.0",
+    "@xyflow/react": "^13.0.3",
+    "fast-xml-parser": "^5.12.1",
+    "fastify": "^5.0.0",
+    "fflate": "^0.8.3",
+    "node-cron": "^4.0.0",
+    "playwright": "1.64.1",
+    "ws": "^8.18.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yaml": "^2.5.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.5.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "lucide-react": "*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,29 @@
+name: 首次上架商品竞价改价
+description: 登录 seller.lotmi-market.com 卖家后台（Hiiot 16 已迁移到 Lotmi 平台），读取当前店铺名称，筛出"在售"且价格指数"不利/无数值"的商品，按竞对价格或0.49折算规则算出新的最高价格和促销活动限制，人工确认或自动写入。
+
+# 这个任务用自己的持久化浏览器配置目录 ext-profiles/ozon-seller，跟控制台"打开站点登录"保存的登录态（profiles/*.json）
+# 不是一回事，不能互相复用。首次运行会跳到登录页：运行中的"实时画面"对这个任务是可交互的，直接在里面登录即可，
+# 登录态会留在 ext-profiles/ozon-seller 里，之后免登录。遇到验证码同理，在实时画面里人工处理，最长等待 limits.loginTimeout。
+# 选择器（selectors）均未在真实登录会话上验证过，首次真实运行请有人在旁看着，必要时按说明覆盖 selectors。
+inputs:
+  shop: { label: 店铺, pick: sellerShop, default: "" }
+  approval: { label: 改价方式, type: choice, options: ["人工确认", "自动确认"], default: "人工确认" }
+  scope: { label: 执行范围, type: choice, options: ["选取一些", "轮询循环"], default: "选取一些" }
+  maxItems: { label: 单轮最多处理商品数, type: number, min: 1, max: 500, default: "10" }
+
+ozonSeller:
+  mode: reprice
+  shop: "${input.shop}"
+  approval: "${input.approval}"
+  scope: "${input.scope}"
+  maxItems: "${input.maxItems}"
+  rate: "12.8"
+  intervalMinutes: "30"
+  maxRounds: "0"
+  profile: ozon-seller-16
+  baseUrl: https://seller.lotmi-market.com
+  headless: false
+  proxy: http://127.0.0.1:7897
+
+limits:
+  timeout: 60000

@@ -1,0 +1,16 @@
+{
+  "name": "二次改价（出单改价）",
+  "inputs": {
+    "shop": { "label": "店铺", "pick": "sellerShop", "default": "" },
+    "channel": { "label": "运费渠道", "type": "choice", "options": ["rFBS 邮政直邮", "rFBS OGL"], "default": "rFBS 邮政直邮" },
+    "margin": { "label": "应得毛利率", "type": "number", "min": 0, "max": 0.95, "default": "0.3" },
+    "commission": { "label": "佣金率", "type": "number", "min": 0, "max": 0.9, "default": "0.15" },
+    "damage": { "label": "货损率", "type": "number", "min": 0, "max": 0.9, "default": "0.07" }
+  },
+  "nodes": [
+    { "id": "orders", "task": "lotmi-orders.yaml", "inputs": { "shop": "{{input.shop}}" }, "x": 40, "y": 100 },
+    { "id": "cost", "task": "order-cost-placeholder.yaml", "inputs": { "source": "{{orders.runId}}" }, "x": 390, "y": 100 },
+    { "id": "pricing", "task": "order-pricing.yaml", "inputs": { "rows": "{{cost.runId}}", "channel": "{{input.channel}}", "margin": "{{input.margin}}", "commission": "{{input.commission}}", "damage": "{{input.damage}}" }, "x": 740, "y": 100 }
+  ],
+  "edges": [ { "from": "orders", "to": "cost" }, { "from": "cost", "to": "pricing" } ]
+}

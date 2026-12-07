@@ -1,0 +1,93 @@
+{
+  "name": "表格识图比价",
+  "inputs": {
+    "book": {
+      "default": "七遇集团现货货盘表(广州百媚化妆品：莫).xlsx",
+      "label": "表格文件",
+      "pick": "workbook"
+    },
+    "tab": {
+      "default": "护手霜",
+      "label": "分表",
+      "pick": "worksheet",
+      "of": "book"
+    },
+    "nameCol": {
+      "label": "名称列",
+      "pick": "column",
+      "of": "tab"
+    },
+    "costCol": {
+      "label": "进货价列",
+      "pick": "column",
+      "of": "tab"
+    },
+    "imageCol": {
+      "label": "图片列",
+      "pick": "column",
+      "of": "tab"
+    },
+    "rows": {
+      "default": "[8,21,23,24,25]",
+      "label": "要采集的行",
+      "pick": "rows",
+      "of": "tab"
+    },
+    "cards": {
+      "default": "30",
+      "label": "候选卡片数量",
+      "type": "number",
+      "min": 1,
+      "max": 500,
+      "step": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "clean",
+      "task": "sheet-images.yaml",
+      "join": "all",
+      "inputs": {
+        "book": "{{input.book}}",
+        "tab": "{{input.tab}}",
+        "nameCol": "{{input.nameCol}}",
+        "costCol": "{{input.costCol}}",
+        "imageCol": "{{input.imageCol}}",
+        "rows": "{{input.rows}}"
+      },
+      "x": 40,
+      "y": 110
+    },
+    {
+      "id": "match",
+      "task": "price-match.yaml",
+      "join": "all",
+      "inputs": {
+        "rows": "{{clean.first.rowsFile}}",
+        "cards": "{{input.cards}}"
+      },
+      "x": 380,
+      "y": 20
+    },
+    {
+      "id": "merge",
+      "task": "sheet-merge.yaml",
+      "join": "all",
+      "inputs": { "clean": "{{clean.runId}}", "ozon": "{{match.runId}}" },
+      "x": 760,
+      "y": 150
+    }
+  ],
+  "edges": [
+    {
+      "from": "clean",
+      "to": "match",
+      "when": "success"
+    },
+    {
+      "from": "match",
+      "to": "merge",
+      "when": "always"
+    }
+  ]
+}

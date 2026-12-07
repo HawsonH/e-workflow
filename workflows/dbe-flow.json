@@ -1,0 +1,35 @@
+{
+  "name": "选品到采集（大白鹅）",
+  "inputs": {},
+  "nodes": [
+    {
+      "id": "terms",
+      "task": "sheet-terms.yaml",
+      "join": "all",
+      "inputs": {
+        "book": "俄罗斯运动户外体育用品_热搜词与风险分级表.xlsx",
+        "tab": "06-护具水上儿童词包",
+        "columns": "[\"长尾俄语搜索词\"]"
+      },
+      "x": -65,
+      "y": 74
+    },
+    {
+      "id": "ozon",
+      "task": "dbe-pick-review.yaml",
+      "join": "all",
+      "inputs": {
+        "terms": "{{terms.first.terms}}"
+      },
+      "x": 340,
+      "y": 100
+    }
+  ],
+  "edges": [
+    {
+      "from": "terms",
+      "to": "ozon",
+      "when": "success"
+    }
+  ]
+}

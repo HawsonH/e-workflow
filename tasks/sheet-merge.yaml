@@ -1,0 +1,10 @@
+name: 整合比价表格
+description: 按原分表和行号，将两个平台的结果写入原表副本。
+inputs:
+  clean: { label: 图片清洗运行 ID }
+  ozon: { label: Ozon 运行 ID, default: "" }
+  ali: { label: 1688 运行 ID, default: "" }
+sheetMerge:
+  clean: "${input.clean}"
+  ozon: "${input.ozon}"
+  ali: "${input.ali}"

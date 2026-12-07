@@ -1,0 +1,25 @@
+# Read-only smoke test against the real ozon.ru site with the real maozi-plugin-3.4.1 extension:
+# review:true + favorite:false means it only scans cards and writes candidates to review.json,
+# never clicks anything. Ran once from this sandbox, but the sandbox's outbound IP is in mainland
+# China and ozon.ru returned its own "Похоже, нет соединения / Выключите VPN" geo/anti-bot block
+# page instead of real search results, so no cards were seen here. Run this task yourself from a
+# network ozon.ru actually serves (e.g. a Russian IP or your own working VPN) to confirm the
+# plugin widget selectors read real data; delete this file once you've done that check.
+name: ozon-live-smoke
+ozon:
+  plugin: maozi
+  terms: "беспроводные наушники"
+  extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"
+  profile: ozon-smoke
+  review: true
+  favorite: false
+  rules:
+    monthlySalesMin: 1
+  limits:
+    maxCardsPerTerm: 10
+    scrollTimes: 2
+    scrollDelay: 400
+    widgetTimeout: 8000
+    reviewTimeout: 1000
+limits:
+  timeout: 30000

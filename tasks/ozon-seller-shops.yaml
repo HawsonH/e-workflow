@@ -1,0 +1,12 @@
+name: 卖家后台店铺刷新
+description: 只登录 seller.lotmi-market.com 并读取当前可选店铺列表，写入店铺缓存供"店铺"选择器使用，不做任何改价。由控制台的刷新按钮触发，一般不需要手动运行。
+
+ozonSeller:
+  mode: shops
+  profile: ozon-seller-16
+  baseUrl: https://seller.lotmi-market.com
+  headless: false
+  proxy: http://127.0.0.1:7897
+
+limits:
+  timeout: 60000

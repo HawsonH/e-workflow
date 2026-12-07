@@ -1,0 +1,35 @@
+name: Ozon 选品（复核后收藏）
+site: ozon
+description: 检索和规则与 Ozon 选品一样，但命中的商品先列在"运行记录"的复核标签里，等人工逐条选收藏或跳过。只有选了收藏的商品才会点心形，并写进输出给下游节点用。
+
+# Node 2 的闭环版本：检索和规则与 ozon-pick.yaml 完全一样，区别是命中的商品不会直接处理，
+# 而是先列在控制台"运行记录"的"复核"标签里，等人工逐条选"收藏"或"跳过"。
+# 只有选了"收藏"的商品才会点心形，并写进这个节点的输出，下游节点用 {{ozon.first.sku}} 取第一个。
+# 一个都没批准时这个节点没有输出，下游的上架节点会失败并说明原因，不会拿空值去上架。
+inputs:
+  terms: { label: 检索词, default: "беспроводные наушники" }
+  listedWithinDays: { label: 最近上架天数（0=不限）, description: 只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选, type: number, min: 0, max: 3650, step: 1, default: "30" }
+
+ozon:
+  plugin: maozi
+  terms: "${input.terms}"
+  separator: "；"
+  extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"
+  profile: ozon-edge
+  proxy: clash-russia
+  erpLogin: maozierp
+  rules:
+    newBadge: true
+    monthlySalesMin: 200
+    listedWithinDays: "${input.listedWithinDays}"
+  review: true
+  favorite: true
+  limits:
+    maxCardsPerTerm: 60
+    scrollTimes: 3
+    scrollDelay: 500
+    widgetTimeout: 20000
+    reviewTimeout: 1800000
+
+limits:
+  timeout: 30000

@@ -1,0 +1,8 @@
+name: SKU 数据库记录
+description: 记录确认上架成功的商品。
+inputs:
+  listing: { label: 上架运行 ID, default: "" }
+  source: { label: 选品运行 ID }
+skuRecord:
+  listing: "${input.listing}"
+  source: "${input.source}"

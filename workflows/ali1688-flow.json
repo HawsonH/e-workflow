@@ -1,0 +1,35 @@
+{
+  "name": "1688 识图搜索与采集",
+  "inputs": {
+    "image": { "label": "图片地址或本机路径" }
+  },
+  "nodes": [
+    {
+      "id": "search",
+      "task": "ali1688-image-search.yaml",
+      "join": "all",
+      "inputs": {
+        "image": "{{input.image}}"
+      },
+      "x": 40,
+      "y": 110
+    },
+    {
+      "id": "detail",
+      "task": "ali1688-detail.yaml",
+      "join": "all",
+      "inputs": {
+        "urls": "{{search.first.url}}"
+      },
+      "x": 380,
+      "y": 110
+    }
+  ],
+  "edges": [
+    {
+      "from": "search",
+      "to": "detail",
+      "when": "success"
+    }
+  ]
+}

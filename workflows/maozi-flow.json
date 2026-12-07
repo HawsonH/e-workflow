@@ -1,0 +1,122 @@
+{
+  "name": "选品到上架",
+  "inputs": {
+    "shop": {
+      "label": "上架店铺（登录毛子ERP后自动读取）",
+      "pick": "shop"
+    },
+    "warehouse": {
+      "default": "不选择仓库",
+      "label": "仓库（所选店铺名下的仓库）",
+      "pick": "warehouse",
+      "of": "shop"
+    },
+    "priceFactor": {
+      "default": "3",
+      "label": "售价 = 原售价 x 这个倍数",
+      "type": "number",
+      "min": 0.01,
+      "max": 1000
+    },
+    "strikeFactor": {
+      "default": "4.5",
+      "label": "划线价 = 原售价 x 这个倍数（要比售价的倍数大）",
+      "type": "number",
+      "min": 0.01,
+      "max": 1000
+    },
+    "listedWithinDays": {
+      "default": "30",
+      "label": "最近上架天数（0=不限）",
+      "description": "只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选",
+      "type": "number",
+      "min": 0,
+      "max": 3650,
+      "step": 1
+    },
+    "finalButton": {
+      "default": "确定上架到Ozon",
+      "label": "最后点的按钮：确定上架到Ozon = 真正上架；取 消 = 只演练不提交",
+      "type": "choice",
+      "options": ["确定上架到Ozon", "取 消"]
+    }
+  },
+  "nodes": [
+    {
+      "id": "terms",
+      "task": "sheet-terms.yaml",
+      "join": "all",
+      "inputs": {
+        "book": "俄罗斯运动户外体育用品_热搜词与风险分级表.xlsx",
+        "tab": "05-冰雪骑行徒步词包",
+        "columns": "[\"核心俄语热搜词\"]"
+      },
+      "x": -65,
+      "y": 74
+    },
+    {
+      "id": "ozon",
+      "task": "ozon-pick-review.yaml",
+      "join": "all",
+      "inputs": {
+        "terms": "{{terms.first.terms}}",
+        "listedWithinDays": "{{input.listedWithinDays}}"
+      },
+      "x": 340,
+      "y": 100
+    },
+    {
+      "id": "sku_check",
+      "task": "sku-check.yaml",
+      "join": "all",
+      "inputs": { "source": "{{ozon.runId}}", "shop": "{{input.shop}}" },
+      "x": 640,
+      "y": 100
+    },
+    {
+      "id": "erp",
+      "task": "maozi-batch-list.yaml",
+      "join": "all",
+      "inputs": {
+        "shop": "{{input.shop}}",
+        "warehouse": "{{input.warehouse}}",
+        "priceFactor": "{{input.priceFactor}}",
+        "strikeFactor": "{{input.strikeFactor}}",
+        "sku": "{{sku_check.all.sku}}",
+        "finalButton": "{{input.finalButton}}"
+      },
+      "x": 940,
+      "y": 100
+    },
+    {
+      "id": "sku_record",
+      "task": "sku-record.yaml",
+      "join": "all",
+      "inputs": { "listing": "{{erp.runId}}", "source": "{{sku_check.runId}}" },
+      "x": 1240,
+      "y": 100
+    }
+  ],
+  "edges": [
+    {
+      "from": "terms",
+      "to": "ozon",
+      "when": "success"
+    },
+    {
+      "from": "ozon",
+      "to": "sku_check",
+      "when": "success"
+    },
+    {
+      "from": "sku_check",
+      "to": "erp",
+      "when": "success"
+    },
+    {
+      "from": "erp",
+      "to": "sku_record",
+      "when": "always"
+    }
+  ]
+}

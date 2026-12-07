@@ -1,0 +1,14 @@
+name: Ozon 识图
+description: 在 ozon.ru 的识图接口上传一张图片，拿到结果页地址后打开它，不读取商品数据，交给下一个节点去采集。
+
+# image 既可以是 http(s) 图片地址，也可以是本机的绝对路径。
+inputs:
+  image: { label: 图片地址或本机路径, type: image, default: "https://ir.ozone.ru/s3/multimedia-1-w/wc500/14465714900.jpg" }
+
+ozonImage:
+  image: "${input.image}"
+  profile: ozon-edge
+  sorting: score
+
+limits:
+  timeout: 60000

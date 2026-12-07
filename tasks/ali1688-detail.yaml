@@ -1,0 +1,17 @@
+name: 1688 商品信息爬取
+description: 读取一个或多个 1688 链接：商品详情页按原样读取；结果页/识图结果页会先展开成前 maxItems 个商品链接再逐个读取，写出标题、价格区间、起批量、销量、店铺和 SKU/规格信息。
+
+# urls 可以手填多个链接（用 separator 分隔），也可以接"1688 识图搜索"节点输出的结果页地址。
+# 遇到滑块/安全验证会暂停并等待人工在浏览器窗口里完成验证。
+inputs:
+  urls: { label: 商品或结果页链接（用 ； 分隔） }
+
+ali1688Detail:
+  urls: "${input.urls}"
+  separator: "；"
+  maxItems: 10
+  delayMs: 1500
+  profile: ali1688
+
+limits:
+  timeout: 60000

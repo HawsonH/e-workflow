@@ -1,0 +1,16 @@
+node_modules/
+apps/web/dist/
+runs/
+profiles/
+ext-profiles/
+data/
+images/
+sheets/
+outputs/
+recordings/
+smoke-shots/
+.pnpm-store/
+*.log
+.vite-temp/
+.tmp/
+webspider-*.zip

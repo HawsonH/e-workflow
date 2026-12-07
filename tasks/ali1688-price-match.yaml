@@ -1,0 +1,8 @@
+name: 1688 识图比价
+description: 识图采集候选商品，人工核实商品价格和分摊运费，计算平均成本。
+inputs:
+  clean: { label: 图片清洗运行 ID }
+  cards: { label: 候选卡片数量, type: number, min: 1, max: 500, step: 1, default: 30 }
+ali1688PriceMatch:
+  rows: "${input.clean}"
+  cards: "${input.cards}"

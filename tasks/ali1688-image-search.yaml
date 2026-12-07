@@ -1,0 +1,14 @@
+name: 1688 识图搜索
+description: 打开 1688 的识图搜索页，通过页面自带的上传按钮提交图片，只打开结果页，不读取商品数据，交给"1688 商品信息爬取"节点去采集。
+
+# image 既可以是 http(s) 图片地址，也可以是本机的绝对路径。
+# 1688 默认直连，不用代理；遇到滑块/安全验证会暂停并等待人工在浏览器窗口里完成验证。
+inputs:
+  image: { label: 图片地址或本机路径, type: image, default: "https://example.com/sample.jpg" }
+
+ali1688Image:
+  image: "${input.image}"
+  profile: ali1688
+
+limits:
+  timeout: 60000

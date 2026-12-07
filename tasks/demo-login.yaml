@@ -1,0 +1,11 @@
+# Demo: reuse a saved login. Create the profile first, either with
+#   pnpm cli login demo http://127.0.0.1:8799/login
+# or from the console (Live page -> save login state as "demo").
+name: demo-login
+site: fixture
+profile: demo
+start: http://127.0.0.1:8799/private
+collect:
+  list: body
+  fields:
+    text: { selector: "#secret", default: "NOT LOGGED IN" }

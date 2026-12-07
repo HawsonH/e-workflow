@@ -1,0 +1,56 @@
+{
+  "name": "首次上架商品竞价改价",
+  "inputs": {
+    "shop": {
+      "label": "店铺",
+      "pick": "sellerShop"
+    },
+    "approval": {
+      "default": "人工确认",
+      "label": "改价方式",
+      "type": "choice",
+      "options": [
+        "人工确认",
+        "自动确认"
+      ]
+    },
+    "scope": {
+      "default": "选取一些",
+      "label": "执行范围",
+      "type": "choice",
+      "options": [
+        "选取一些",
+        "轮询循环"
+      ]
+    },
+    "maxItems": {
+      "default": "10",
+      "label": "单轮最多处理商品数",
+      "type": "number",
+      "min": 1,
+      "max": 500
+    }
+  },
+  "nodes": [
+    {
+      "id": "reprice",
+      "task": "ozon-seller-reprice.yaml",
+      "join": "all",
+      "inputs": {
+        "shop": "{{input.shop}}",
+        "approval": "{{input.approval}}",
+        "scope": "{{input.scope}}",
+        "maxItems": "{{input.maxItems}}"
+      },
+      "quick": [
+        "shop",
+        "approval",
+        "scope",
+        "maxItems"
+      ],
+      "x": 40,
+      "y": 80
+    }
+  ],
+  "edges": []
+}

@@ -1,0 +1,31 @@
+name: Ozon 识图比价
+description: 读取表格图片逐行识图，由人工标注同款，计算最低价、月销量前三商品价格和平均价。
+
+# rows 通常接上游"表格图片清洗"节点的输出：{{清洗节点.first.rowsFile}}。单独试跑时可以先用 sheetImages 跑一遍拿到一份 rowsFile。
+# salesAbove 是月销量门槛（严格大于），rubToCny 是汇率，outlierFactor/warnRatio 控制离群价剔除和告警。
+# 跑起来以后，工作流里这个节点会变黄显示"待标注 N 行"，点进去到识图标注页勾选同款；也可以提前点"结束并导出"拿到已处理的行。
+inputs:
+  rows: { label: 行清单文件（rowsFile） }
+  cards: { label: 候选卡片数量, description: 每行识图结果保留多少个候选商品，同时作为收集下限和上限。默认 25。, type: number, min: 1, max: 500, step: 1, default: 25 }
+
+priceMatch:
+  rows: "${input.rows}"
+  cards: "${input.cards}"
+  salesAbove: 0
+  rubToCny: 0.08
+  outlierFactor: 3
+  warnRatio: 10
+  prefetch: 0
+  plugin: dbe
+  extension: "extensions/dbe-1.0.9"
+  # 大白鹅插件的 ERP 登录态存在这个配置目录里；ozon.ru 对这个目录不弹滑块验证。
+  profile: ozon-edge
+  erpLogin: dbe
+  timeoutMs: 120000
+  limits:
+    widgetTimeout: 20000
+    scrollTimes: 15
+    scrollDelay: 1000
+
+limits:
+  timeout: 60000

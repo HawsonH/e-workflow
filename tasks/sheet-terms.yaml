@@ -1,0 +1,24 @@
+name: 表格取词（自选列和条件）
+description: 读取 sheets 文件夹里的 .xlsx，不打开浏览器。表格、分表、取词的列、筛选条件都在控制台里从表格本身选，不用手输。输出 terms（用；连起来的词）、count、rows。
+
+# 读取 sheets 文件夹里的 .xlsx，不打开浏览器。表格、分表、取词的列、筛选条件都在控制台里从表格本身选，不用手输。
+# - columns：勾选哪几列是检索词。一个格子里有多个词时用 ； 分隔。
+# - filters：先选一列，再勾选要保留的值；多列条件要同时满足。留空 {} 表示每一行都要。
+# 输出一条结果：terms（用 ； 连起来的词）、count（词数）、rows（命中的行数）。
+# 下游节点用 {{节点.first.terms}} 引用。
+#
+# columns 和 filters 的值是 JSON 文本（控制台会替你写），例如：
+#   columns: ["核心俄语热搜词","长尾俄语搜索词"]
+#   filters: {"优先级":["S"],"风险级":["中","低"]}
+inputs:
+  book: { label: 表格文件, pick: workbook }
+  tab: { label: 分表, pick: worksheet, of: book }
+  columns: { label: 取词的列, pick: columns, of: tab }
+  filters: { label: 筛选条件, pick: filters, of: tab, default: "{}" }
+
+sheet:
+  file: "${input.book}"
+  sheet: "${input.tab}"
+  columns: "${input.columns}"
+  where: "${input.filters}"
+  separator: "；"

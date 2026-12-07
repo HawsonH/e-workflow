@@ -1,0 +1,6 @@
+name: 进货价／成本价（待接入）
+description: 预留逐订单商品成本来源。
+inputs:
+  source: { label: 订单采集运行 ID }
+orderCost:
+  source: "${input.source}"

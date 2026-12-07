@@ -1,0 +1,31 @@
+name: 定价
+description: 根据产品成本、单品重量、结算价，按"【内部】Ozon运费与定价核算"表的公式算出利润、现毛利率、销售价和保底价。应得毛利率、佣金率、货损率、渠道、档位都可以在节点上调。
+
+# channel 选 rFBS 两套运费体系之一：
+#   rFBS 邮政直邮 — sheet1 的邮政/直邮 4 档（按重量自动分：500克内走邮政，501-1000克走直邮，1000克以上走直邮2KG以上）
+#   rFBS OGL      — sheet2 的 OGL 6 档（先按结算价分大小类：<=135 / >135 / >=635，再按重量分子档）
+# tier 留"自动"按上面的规则自动选；也可以手动钉死某一档；选"自定义"时改用 headFee/perGram 自己填头程费和每克尾程价。
+# margin（应得毛利率）、commission（佣金率）、damage（货损率）都是节点上可调的锚定数据，默认值取自表格主区块。
+inputs:
+  cost: { label: 产品成本, type: number, min: 0, step: 0.1 }
+  weight: { label: 单品重量（g）, type: number, min: 0.1, max: 35000, step: 1 }
+  settle: { label: 结算价, type: number, min: 0.01, step: 0.1 }
+  channel: { label: 运费渠道, type: choice, options: ["rFBS 邮政直邮", "rFBS OGL"], default: "rFBS 邮政直邮" }
+  tier: { label: 运费档位, type: choice, options: ["自动", "自定义", "邮政 500克内", "直邮 500克内", "直邮 501-1000克", "直邮 2KG以上", "超小件 500G内", "超500G-35000G", "小件 2000G内", "大件 2000-35000G", "高级大件 5000内", "高级大件 5000-35000G"], default: "自动" }
+  margin: { label: 应得毛利率, description: "表格里超小件档默认 0.2，其余档默认 0.3", type: number, min: 0, max: 0.95, step: 0.01, default: 0.3 }
+  commission: { label: 佣金率, type: number, min: 0, max: 0.9, step: 0.01, default: 0.15 }
+  damage: { label: 货损率, description: "表格里邮政/直邮用 0.07，OGL 用 0.10", type: number, min: 0, max: 0.9, step: 0.01, default: 0.07 }
+  headFee: { label: 固定头程费（仅自定义档位用）, type: number, min: 0, step: 0.01, default: 1.9 }
+  perGram: { label: 每克尾程价（仅自定义档位用）, type: number, min: 0, step: 0.0001, default: 0.0191 }
+
+pricing:
+  cost: "${input.cost}"
+  weight: "${input.weight}"
+  settle: "${input.settle}"
+  channel: "${input.channel}"
+  tier: "${input.tier}"
+  margin: "${input.margin}"
+  commission: "${input.commission}"
+  damage: "${input.damage}"
+  headFee: "${input.headFee}"
+  perGram: "${input.perGram}"

@@ -1,0 +1,32 @@
+name: Ozon 选品（大白鹅，复核后采集）
+site: ozon
+description: 检索和规则与"Ozon 选品（大白鹅）"一样，但命中的商品先列在"运行记录"的复核标签里，等人工逐条选采集或跳过。只有选了采集的商品才会点商品采集，并写进输出给下游节点用。
+
+# 命中的商品不会直接处理，而是先列在控制台"运行记录"的"复核"标签里，等人工逐条批准或跳过。
+# 批准的商品会重新打开检索页，点卡片头部的"商品采集"图标，把商品发送到大白鹅ERP，并写进这个节点的输出。
+# 一个都没批准时这个节点没有输出。
+inputs:
+  terms: { label: 检索词, default: "беспроводные наушники" }
+
+ozon:
+  plugin: dbe
+  terms: "${input.terms}"
+  separator: "；"
+  extension: "extensions/dbe-1.0.9"
+  profile: ozon-dbe
+  erpLogin: dbe
+  rules:
+    newBadge: true
+    turnoverPositive: true
+    monthlySalesMin: 200
+  review: true
+  collect: true
+  limits:
+    maxCardsPerTerm: 60
+    scrollTimes: 3
+    scrollDelay: 500
+    widgetTimeout: 20000
+    reviewTimeout: 1800000
+
+limits:
+  timeout: 30000

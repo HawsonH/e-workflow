@@ -1,0 +1,19 @@
+name: 大白鹅插件调用（跟卖列表）
+site: ozon
+description: 调用大白鹅插件的功能：先检查插件是否存活，再取一个 Ozon 商品的跟卖卖家列表。每次调用写出一行结果。
+
+# 插件调用任务：打开带大白鹅插件的持久化浏览器，按顺序调用插件在后台提供的功能。
+# getOzonSellerList 需要浏览器能访问 www.ozon.ru（插件会在后台开一个 Ozon 页面去取数据）。
+inputs:
+  productId: { label: Ozon 商品ID, default: "1234567890" }
+
+pluginCall:
+  extension: "extensions/dbe-1.0.9"
+  profile: ozon-dbe
+  erpLogin: dbe
+  calls:
+    - { type: ping }
+    - { type: getOzonSellerList, productId: "${input.productId}" }
+
+limits:
+  timeout: 30000
