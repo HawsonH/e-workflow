@@ -399,7 +399,7 @@ describe('priceMatch: end to end with scripted annotation', () => {
     }
   }, 30_000)
 
-  it('records a row with no candidates as "no same-match" without needing a human', async () => {
+  it('keeps a row with no candidates ready for an explicit human decision', async () => {
     const rowsFile = writeRows([{ sheet: 'S1', row: 3, name: '\u8d27\u54c1\u4e59', cost: '10' }])
     // Round 1 keeps cards regardless of sales, so an actual "no candidates" row needs the results page
     // to come back with nothing at all, not merely a low-sales card (that case is now a real candidate).
@@ -408,6 +408,11 @@ describe('priceMatch: end to end with scripted annotation', () => {
   rows: "${rowsFile.replace(/\\/g, '/')}"
   salesAbove: 10
 `)
+    await waitForReadyRow(files, 'S1!3')
+    const state = readAnnotate(files)!
+    expect(state.rows[0].candidates).toEqual([])
+    expect(files.readItems()).toHaveLength(0)
+    expect(submitDecision(files, 'S1!3', 'none', [])).toBeNull()
     const result = await resultPromise
     expect(result.status).toBe('succeeded')
     const items = files.readItems()

@@ -169,7 +169,9 @@ export async function runSheetMergeTask(task: Task, opts: Options): Promise<RunR
     const name = manifest.file.replace(/\.[^.]+$/, '').slice(0, 65) + '_比价整合' + extension
     const destination = opts.files.artifactPath('downloads', name)
     writeFileSync(destination, output)
-    opts.files.appendItem({ file: destination.split(/[\\/]/).pop(), rows: manifest.selected.length })
+    // `items.csv` only records this artifact for workflow bindings. The actual user-facing result is
+    // the copied workbook below, with columns appended to the right of the original sheet data.
+    opts.files.appendItem({ file: destination.split(/[\\/]/).pop(), outputFile: destination.split(/[\\/]/).pop(), rows: manifest.selected.length })
     opts.files.finalizeCsv()
     return { status: 'succeeded', items: manifest.selected.length, pages: resultBySheet.size, errors: 0 }
   } catch (e) {

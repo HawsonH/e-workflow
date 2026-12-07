@@ -365,7 +365,7 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
               </div>
 
               {current.candidates.length === 0 ? (
-                <div className="empty">{ali ? '这一行没有候选商品。' : '这一行没有符合销量条件（月销量 > ' + salesAbove + '）的候选商品。'}</div>
+                <div className="empty">这一行没有可供选择的候选商品。请确认“无同款”，或选择“跳过”。</div>
               ) : (
                 <div className="annotate-grid">
                   {current.candidates.map((c, i) => {

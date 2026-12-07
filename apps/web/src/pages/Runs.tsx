@@ -114,6 +114,20 @@ function Detail({ run, go }: { run: Run; go: Shared['go'] }) {
   const [tab, setTab] = useState<Tab>('items')
   const [reviewBadge, setReviewBadge] = useState(0)
   const [folderMsg, setFolderMsg] = useState<string | null>(null)
+  const [mergedWorkbook, setMergedWorkbook] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    if (run.task_file !== 'sheet-merge.yaml') {
+      setMergedWorkbook(null)
+      return
+    }
+    api.artifacts(run.id).then((files) => {
+      if (!live) return
+      const result = files.find((file) => file.kind === 'downloads' && /_比价整合\.(?:xlsx|xlsm)$/i.test(file.name))
+      setMergedWorkbook(result?.name ?? null)
+    }).catch(() => { if (live) setMergedWorkbook(null) })
+    return () => { live = false }
+  }, [run.id, run.status, run.task_file])
   const openFolder = useCallback(
     (file?: string) => {
       setFolderMsg('正在打开文件夹…')
@@ -155,20 +169,30 @@ function Detail({ run, go }: { run: Run; go: Shared['go'] }) {
       <div className="result-download">
         <div className="result-download-label">
           <Download size={16} />
-          <span>下载结果表格</span>
+          <span>{mergedWorkbook ? '下载整合后的原表' : '下载结果表格'}</span>
         </div>
+        {mergedWorkbook && (
+          <a
+            className="btn primary"
+            href={api.artifactUrl(run.id, { kind: 'downloads', name: mergedWorkbook })}
+            download
+            onClick={() => setTimeout(() => openFolder(`downloads/${mergedWorkbook}`), 300)}
+          >
+            <Download size={15} /> 下载整合 Excel
+          </a>
+        )}
         <a
-          className="btn primary"
+          className={mergedWorkbook ? 'btn' : 'btn primary'}
           href={api.downloadUrl(run.id, 'csv')}
           download
           onClick={() => setTimeout(() => openFolder('items.csv'), 300)}
         >
-          <Download size={15} /> 下载 CSV
+          <Download size={15} /> {mergedWorkbook ? '下载节点记录 CSV' : '下载 CSV'}
         </a>
         <a className="btn" href={api.downloadUrl(run.id, 'jsonl')} download onClick={() => setTimeout(() => openFolder('items.jsonl'), 300)}>
           <Download size={15} /> 下载 JSONL
         </a>
-        <button className="btn" onClick={() => openFolder('items.csv')}>
+        <button className="btn" onClick={() => openFolder(mergedWorkbook ? `downloads/${mergedWorkbook}` : 'items.csv')}>
           <FolderOpen size={15} /> 打开所在文件夹
         </button>
         {folderMsg && <span className="result-download-msg">{folderMsg}</span>}

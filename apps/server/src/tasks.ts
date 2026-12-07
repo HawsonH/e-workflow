@@ -71,7 +71,7 @@ function outputFields(task: Task): string[] {
   if (task.skuCheck) return ['sku', 'title', 'url']
   if (task.skuRecord) return ['count']
   if (task.ali1688PriceMatch) return ['名称', '进货价', '分表', '行号', '同款数', '成本价', '平均价¥', '同款商品明细', '同款链接', '搜索链接', '状态', '提示']
-  if (task.sheetMerge) return ['file', 'rows']
+  if (task.sheetMerge) return ['file', 'outputFile', 'rows']
   if (task.sheet) return ['terms', 'count', 'rows']
   if (task.ozon) return ['term', 'sku', 'title', 'url', 'sales', 'turnover', 'isNew', 'reasons', 'favorited', 'collected', 'reviewed']
   if (task.ozonImage) return ['url', 'imageId', 'imageSrc', 'source', 'input']

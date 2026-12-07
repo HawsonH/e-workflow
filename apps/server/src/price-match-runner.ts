@@ -601,9 +601,9 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
     }
     const seen = new Set<string>()
     const deduped = chosen.filter((c) => (seen.has(c.sku) ? false : (seen.add(c.sku), true))).slice(0, limits.maxCards)
-    if (deduped.length === 0) {
-      return { row, key, status: 'no-candidates', candidates: [], error: null, searchUrl: null }
-    }
+    // An empty result is still a human decision, not a search error. Keep the row in the annotation
+    // queue with an empty grid so the person can explicitly choose “无同款” or “跳过”.
+    if (deduped.length === 0) return { row, key, status: 'ready', candidates: [], error: null, searchUrl: null }
     const candidates: AnnotateCandidate[] = []
     for (const c of deduped) {
       checkAbort()
@@ -743,15 +743,9 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
             error: outcome.error,
             searchUrl: rowSearchUrl,
           })
-          if (outcome.status === 'no-candidates') {
-            files.appendItem(buildOutputRow(annotateState.rows[annotateState.rows.length - 1], undefined))
-            stats.items++
-            progress(stats.items, stats.errors)
-            resolvedKeys.add(key)
-            log('info', `"${row.name}": 没有销量达标的候选商品，记为无同款`)
-          } else {
-            log('info', `"${row.name}": ${outcome.candidates.length} 个候选商品，等待标注`)
-          }
+          log('info', outcome.candidates.length
+            ? `"${row.name}": ${outcome.candidates.length} 个候选商品，等待标注`
+            : `"${row.name}": 未找到候选商品，等待人工标注“无同款”或“跳过”`)
           annotateState.updatedAt = new Date().toISOString()
           writeAnnotate(files, annotateState)
         } catch (e) {

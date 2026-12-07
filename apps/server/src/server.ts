@@ -397,8 +397,12 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
     const files = manager.filesOf(req.params.id)
     const dir = files.dir
     const wanted = typeof req.body?.file === 'string' ? req.body.file : 'items.csv'
+    // A result workbook lives in downloads/. Only allow a listed artifact name here, so this remains
+    // contained in the run directory while Explorer can select the actual user-facing Excel file.
+    const artifactName = wanted.startsWith('downloads/') ? wanted.slice('downloads/'.length) : null
+    const artifact = artifactName && files.listArtifacts().find((item) => item.kind === 'downloads' && item.name === artifactName)
     // `select` only makes sense for a file that exists; otherwise just open the folder.
-    const target = join(dir, safeArtifactName(wanted))
+    const target = artifact ? join(dir, 'downloads', artifact.name) : join(dir, safeArtifactName(wanted))
     const exists = existsSync(target)
     const args =
       process.platform === 'win32'
