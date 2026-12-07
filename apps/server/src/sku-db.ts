@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Store } from './db'
 import { RunFiles } from './output'
@@ -10,6 +10,7 @@ export class SkuDatabase {
       CREATE TABLE IF NOT EXISTS sku_products (sku TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sku_listings (sku TEXT NOT NULL, shop TEXT NOT NULL, price TEXT NOT NULL DEFAULT '', strike_price TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, recorded_at TEXT NOT NULL, source_run TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sku, shop));
       CREATE TABLE IF NOT EXISTS sku_events (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, shop TEXT NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL, UNIQUE (sku, shop, action, data));
+      CREATE TABLE IF NOT EXISTS sku_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
   }
 
@@ -25,6 +26,19 @@ export class SkuDatabase {
     return this.store.db.prepare(`SELECT l.*, p.title, p.url FROM sku_listings l JOIN sku_products p ON p.sku=l.sku
       WHERE l.deleted=0 AND (l.sku LIKE ? OR p.title LIKE ?) AND l.shop LIKE ? ORDER BY l.recorded_at DESC LIMIT 500`)
       .all('%' + query + '%', '%' + query + '%', '%' + shop + '%')
+  }
+
+  /** Clear only the local SKU cache. Online ERP favorites/listings and run artifacts are untouched. */
+  clear(): { products: number; listings: number; events: number } {
+    const db = this.store.db
+    const counts = Object.fromEntries(['sku_products', 'sku_listings', 'sku_events'].map((table) => [table, Number((db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count)])) as Record<string, number>
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.exec('DELETE FROM sku_events; DELETE FROM sku_listings; DELETE FROM sku_products;')
+      db.prepare("INSERT INTO sku_meta (key,value) VALUES ('historyCutoffMs',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Date.now()))
+      db.exec('COMMIT')
+    } catch (e) { db.exec('ROLLBACK'); throw e }
+    return { products: counts.sku_products, listings: counts.sku_listings, events: counts.sku_events }
   }
 
   record(runId: string, rows: Record<string, unknown>[], products: Record<string, unknown>[] = []): number {
@@ -56,10 +70,13 @@ export class SkuDatabase {
 
   importHistory(paths: Paths): number {
     let count = 0
+    const cutoff = Number((this.store.db.prepare("SELECT value FROM sku_meta WHERE key='historyCutoffMs'").get() as { value?: string } | undefined)?.value ?? '0')
     if (!existsSync(paths.runs)) return count
     for (const dir of readdirSync(paths.runs, { withFileTypes: true })) {
       if (!dir.isDirectory()) continue
-      const files = new RunFiles(join(paths.runs, dir.name))
+      const path = join(paths.runs, dir.name)
+      if (cutoff > 0 && statSync(path).mtimeMs <= cutoff) continue
+      const files = new RunFiles(path)
       const rows = files.readItems().filter((r) => String(r._key ?? '').startsWith('erp:'))
       if (rows.length) count += this.record(dir.name, rows)
     }

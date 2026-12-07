@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { BrowserContext, Page, Worker } from 'playwright'
+import type { BrowserContext, Cookie, Page, Worker } from 'playwright'
 import { errMsg } from './util'
 
 /**
@@ -71,6 +71,55 @@ export function hasDbeLoginKey(stateFile: string): boolean {
   }
 }
 
+type SavedStorageState = {
+  cookies?: Cookie[]
+  origins?: { origin?: string; localStorage?: { name: string; value: string }[] }[]
+}
+
+/**
+ * A saved login can contain an encrypted access value. The plugin, rather than the server, knows how to
+ * decrypt it. Copy the ERP's cookies and local storage into the task's persistent browser profile, then let
+ * the plugin's ERP content script transfer the token into chrome.storage.local.
+ */
+async function hydrateDbeSavedLogin(context: BrowserContext, stateFile: string, worker: Worker): Promise<DbeState | null> {
+  let saved: SavedStorageState
+  try {
+    saved = JSON.parse(readFileSync(stateFile, 'utf8')) as SavedStorageState
+  } catch {
+    return null
+  }
+  const origin = (saved.origins ?? []).find((entry) => entry.origin === 'https://erp.dbekuajing.com')
+  if (!origin?.localStorage?.some((entry) => ERP_STORAGE_KEY.test(entry.name))) return null
+  if (saved.cookies?.length) await context.addCookies(saved.cookies).catch(() => undefined)
+  await context.addInitScript(({ expectedOrigin, entries }) => {
+    if (location.origin !== expectedOrigin) return
+    for (const entry of entries) localStorage.setItem(entry.name, entry.value)
+  }, { expectedOrigin: origin.origin!, entries: origin.localStorage })
+  const page = await context.newPage()
+  try {
+    await page.goto(origin.origin!, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    if (new URL(page.url()).origin !== origin.origin) return null
+    await page.evaluate((entries) => {
+      for (const entry of entries) localStorage.setItem(entry.name, entry.value)
+    }, origin.localStorage)
+    // dbe.js polls the ERP page's local storage every two seconds. Reload so it also sees the values at startup.
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => undefined)
+    return await waitForDbeState(worker)
+  } finally {
+    await page.close().catch(() => undefined)
+  }
+}
+
+async function waitForDbeState(worker: Worker, timeoutMs = 10_000): Promise<DbeState> {
+  const deadline = Date.now() + timeoutMs
+  let state = await readDbeState(worker)
+  while (!state.hasToken && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    state = await readDbeState(worker)
+  }
+  return state
+}
+
 function manifestName(extensionDir: string): string | null {
   try {
     return (JSON.parse(readFileSync(join(resolve(extensionDir), 'manifest.json'), 'utf8')) as { name?: string }).name ?? null
@@ -122,7 +171,14 @@ export async function loginDbe(
   extensionDir: string,
   stateFile: string,
 ): Promise<{ state: DbeState | null; source: 'saved login' | 'plugin' | 'none'; problem?: string }> {
-  const worker = await findPluginWorker(context, extensionDir)
+  let worker = await findPluginWorker(context, extensionDir, 3_000)
+  // Chromium can defer MV3 service-worker startup until a matching content script has run. Waking the ERP
+  // page here is silent and does not bring the browser window forward.
+  if (!worker) {
+    const wakePage = context.pages()[0] ?? await context.newPage()
+    await wakePage.goto('https://erp.dbekuajing.com', { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => undefined)
+    worker = await findPluginWorker(context, extensionDir, 12_000)
+  }
   if (!worker) return { state: null, source: 'none', problem: '没有等到大白鹅插件的后台页' }
 
   const token = dbeTokenFromState(stateFile)
@@ -147,6 +203,17 @@ export async function loginDbe(
     return { state, source: 'plugin' }
   }
   const encrypted = hasDbeLoginKey(stateFile)
+  const hydrated = encrypted ? await hydrateDbeSavedLogin(context, stateFile, worker) : null
+  if (hydrated?.hasToken) {
+    if (!hydrated.showCard) {
+      await worker.evaluate(([showKey]) => (globalThis as unknown as Chrome).chrome.storage.local.set({ [showKey]: 'true' }), [SHOW_CARD_KEY] as const)
+      hydrated.showCard = true
+    }
+    return { state: hydrated, source: 'saved login' }
+  }
+  if (encrypted && hydrated) {
+    return { state: hydrated, source: 'none', problem: '已载入保存的大白鹅登录态，但插件没有读到令牌；请重新登录后保存登录态' }
+  }
   return {
     state,
     source: 'none',

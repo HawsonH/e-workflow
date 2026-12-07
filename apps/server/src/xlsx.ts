@@ -14,8 +14,10 @@ export class XlsxError extends Error {
   }
 }
 
-export const MAX_XLSX_BYTES = 120 * 1024 * 1024
-const MAX_PART_BYTES = 256 * 1024 * 1024
+/** Maximum accepted workbook upload size: 1 GiB. */
+export const MAX_XLSX_BYTES = 1024 * 1024 * 1024
+// Keep a decompression boundary as protection against zip bombs, while allowing a valid large XML or media part.
+const MAX_PART_BYTES = MAX_XLSX_BYTES
 const MAX_PARTS = 5000
 const MAX_ROWS = 200_000
 const MAX_COLUMNS = 1000
@@ -24,6 +26,11 @@ export interface ZipPart {
   method: number
   csize: number
   offset: number
+}
+
+/** Shared size guard so callers and tests do not need to allocate a huge buffer. */
+export function assertWorkbookSize(size: number): void {
+  if (size > MAX_XLSX_BYTES) throw new XlsxError(`文件太大（上限 ${MAX_XLSX_BYTES / 1024 / 1024} MB）`)
 }
 
 /** Zip directory: part name -> where its bytes are. Zip64 and encryption are not supported. */
@@ -144,7 +151,7 @@ export interface Workbook {
 }
 
 export function readWorkbook(buf: Buffer): Workbook {
-  if (buf.length > MAX_XLSX_BYTES) throw new XlsxError(`文件太大（上限 ${MAX_XLSX_BYTES / 1024 / 1024} MB）`)
+  assertWorkbookSize(buf.length)
   const parts = readZipDirectory(buf)
   const rawBook = partText(buf, parts, 'xl/workbook.xml')
   const book = rawBook === null ? null : stripPrefixes(rawBook)

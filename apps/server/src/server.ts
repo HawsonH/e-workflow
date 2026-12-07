@@ -166,7 +166,7 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
   app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.message, details: err.details })
     const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500
-    if (status === 413 && req.method === 'PUT' && req.url.startsWith('/api/sheets/')) return reply.code(status).send({ error: '上传文件超过允许大小；表格上限为 120 MB。' })
+    if (status === 413 && req.method === 'PUT' && req.url.startsWith('/api/sheets/')) return reply.code(status).send({ error: '上传文件超过允许大小；表格上限为 1 GB。' })
     if (status >= 500) app.log.error(err)
     return reply.code(status).send({ error: status >= 500 ? 'internal error' : err.message })
   })
@@ -322,6 +322,7 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
     if (!manager.sku.remove(req.params.sku, String(req.query.shop ?? ''))) throw new HttpError(404, '记录不存在')
     return { ok: true }
   })
+  app.post('/api/skus/clear', async () => ({ ok: true, cleared: manager.sku.clear() }))
 
   /* ---- seller.ozon.ru: the shops read off the seller backend's own switcher, cached by the last ozonSeller run ---- */
   const SELLER_SHOPS_TASK = 'ozon-seller-shops.yaml'

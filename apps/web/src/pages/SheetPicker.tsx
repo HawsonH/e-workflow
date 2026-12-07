@@ -9,6 +9,8 @@ export interface SheetsState {
 }
 
 const SHEETS_CHANGED = 'webspider:sheets-changed'
+const MAX_SHEET_UPLOAD_BYTES = 1024 * 1024 * 1024
+const MAX_SHEET_UPLOAD_LABEL = '1 GB'
 
 /** Tells every spreadsheet list on screen that the folder changed, so a file dropped on a node shows up in the node's own list. */
 const announceSheets = () => window.dispatchEvent(new Event(SHEETS_CHANGED))
@@ -62,7 +64,7 @@ export function useSheetDrop(onUploaded: (file: string) => void, onError: (text:
   const depth = useRef(0)
   const send = async (f: File) => {
     if (!isSheetFile(f)) return onError('只能上传 .xlsx/.xlsm/.xls/.csv 表格')
-    if (f.size > 120 * 1024 * 1024) return onError('表格超过 120 MB，无法上传')
+    if (f.size > MAX_SHEET_UPLOAD_BYTES) return onError(`表格超过 ${MAX_SHEET_UPLOAD_LABEL}，无法上传`)
     setBusy(true)
     try {
       const { file } = await api.uploadSheet(sanitizedSheetName(f.name), f)
@@ -179,7 +181,7 @@ function UploadButton({ onUploaded, onError }: { onUploaded: (file: string) => v
   const send = async (f: File | undefined) => {
     if (!f) return
     if (!isSheetFile(f)) return onError('只能上传 .xlsx/.xlsm/.xls/.csv 表格')
-    if (f.size > 120 * 1024 * 1024) return onError('表格超过 120 MB，无法上传')
+    if (f.size > MAX_SHEET_UPLOAD_BYTES) return onError(`表格超过 ${MAX_SHEET_UPLOAD_LABEL}，无法上传`)
     setBusy(true)
     try {
       const { file } = await api.uploadSheet(sanitizedSheetName(f.name), f)

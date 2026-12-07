@@ -60,4 +60,18 @@ describe('SKU database', () => {
       expect(db.find('789')).toHaveLength(0)
     } finally { store.close() }
   })
+
+  it('clears the local cache without importing runs that existed before the reset', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sku-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const store = new Store(paths.db); const db = new SkuDatabase(store)
+    try {
+      const source = new RunFiles(join(paths.runs, 'listing')); source.init()
+      source.appendItem({ sku: '123', shop: 'A', status: '上架成功', _key: 'erp:123' })
+      expect(db.importHistory(paths)).toBe(1)
+      expect(db.clear()).toMatchObject({ products: 1, listings: 1, events: 1 })
+      expect(db.list('', '')).toHaveLength(0)
+      expect(db.importHistory(paths)).toBe(0)
+    } finally { store.close() }
+  })
 })

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp, type App } from '../apps/server/src/server'
 import { parseTask, type SheetSpec } from '../apps/server/src/schema'
 import { extractTerms } from '../apps/server/src/sheet-runner'
-import { MAX_XLSX_BYTES, readWorkbook, XlsxError } from '../apps/server/src/xlsx'
+import { assertWorkbookSize, MAX_XLSX_BYTES, readWorkbook, XlsxError } from '../apps/server/src/xlsx'
 import { startFixture, type Fixture } from './fixture-server'
 import { buildXlsx, TERMS_HEADER, TERMS_ROWS } from './xlsx-fixture'
 
@@ -41,7 +41,8 @@ describe('xlsx reader', () => {
   it('refuses files that are not a readable workbook', () => {
     expect(() => readWorkbook(Buffer.from('hello world, definitely not a zip file'))).toThrow(XlsxError)
     expect(() => readWorkbook(Buffer.from('PK\x03\x04 broken'.padEnd(40, 'x')))).toThrow(/损坏/)
-    expect(() => readWorkbook(Buffer.alloc(MAX_XLSX_BYTES + 1))).toThrow(/太大/)
+    expect(MAX_XLSX_BYTES).toBe(1024 * 1024 * 1024)
+    expect(() => assertWorkbookSize(MAX_XLSX_BYTES + 1)).toThrow(/太大/)
     const noBook = buildXlsx([{ name: 'a', rows: [] }]).toString('latin1').replaceAll('xl/workbook.xml', 'xl/workbook.xmx')
     expect(() => readWorkbook(Buffer.from(noBook, 'latin1'))).toThrow(/缺少 xl\/workbook.xml/)
   })

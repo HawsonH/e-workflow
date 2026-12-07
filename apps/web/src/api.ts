@@ -452,6 +452,7 @@ export const api = {
   skuHistory: (sku: string, shop: string) => call<{ action: string; data: string; at: string }[]>('GET', '/api/skus/' + q(sku) + '/history?shop=' + q(shop)),
   updateSku: (sku: string, data: { shop: string; newShop: string; title: string; url: string; price: string; strikePrice: string }) => call<{ ok: boolean }>('PUT', '/api/skus/' + q(sku), data),
   deleteSku: (sku: string, shop: string) => call<{ ok: boolean }>('DELETE', '/api/skus/' + q(sku) + '?shop=' + q(shop)),
+  clearSkus: () => call<{ ok: boolean; cleared: { products: number; listings: number; events: number } }>('POST', '/api/skus/clear'),
 
   sellerShops: () => call<SellerShopCache | null>('GET', '/api/ozon-seller/shops'),
   refreshSellerShops: () => call<{ runId: string }>('POST', '/api/ozon-seller/shops/refresh'),

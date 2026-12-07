@@ -569,7 +569,7 @@ pluginCall:
 
 名称为空的行跳过；图片解析不出来的行也跳过（日志里会统计跳过了多少行）。进货价原样保留，不做数值转换。图片来源支持三种：单元格内嵌图（`DISPIMG`）、浮动图片（按锚点对应到所在行列）、以及 `DISPIMG` 在 `cellimages.xml` 里找不到时按浮动图片的 `cNvPr name` 兜底查找；图片的旋转角度也会一并读出（`rotation`，取值 0/90/180/270）。
 
-输出：每行一条记录，字段为 `sheet, row, name, cost, image, rotation, rowsFile`。图片另存为本次运行的 `downloads/img-0001.<ext>` 等；`rowsFile` 是本次运行 `items.jsonl` 的绝对路径，下游用 `{{节点.first.rowsFile}}` 引用。表格上限是 120 MB。
+输出：每行一条记录，字段为 `sheet, row, name, cost, image, rotation, rowsFile`。图片另存为本次运行的 `downloads/img-0001.<ext>` 等；`rowsFile` 是本次运行 `items.jsonl` 的绝对路径，下游用 `{{节点.first.rowsFile}}` 引用。表格上限是 1 GB。超大表格会在上传和解析时占用较多内存，图片较多的工作簿建议在内存充足的机器上运行。
 
 ### 节点二：`priceMatch`（识图比价）
 
