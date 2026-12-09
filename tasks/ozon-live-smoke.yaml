@@ -9,7 +9,7 @@ name: ozon-live-smoke
 ozon:
   plugin: maozi
   terms: "беспроводные наушники"
-  extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"
+  extension: "extensions/maozi-plugin-3.4.1"
   profile: ozon-smoke
   review: true
   favorite: false

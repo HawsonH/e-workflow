@@ -14,7 +14,8 @@ ozon:
   plugin: maozi
   terms: "${input.terms}"
   separator: "；"
-  extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"
+  # 项目内置插件：克隆/更新项目后无需修改本机绝对路径。
+  extension: "extensions/maozi-plugin-3.4.1"
   profile: ozon-edge
   erpLogin: maozierp
   rules:

@@ -233,7 +233,7 @@ inputs:
 ozon:
   terms: "${input.terms}"
   separator: "；"
-  extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"   # 解压后的插件目录，里面要有 manifest.json
+  extension: "extensions/maozi-plugin-3.4.1"  # 项目内置插件目录，里面直接有 manifest.json
   profile: ozon-edge              # 持久化浏览器配置目录名（ext-profiles/ozon-edge/），每次运行都复用
   erpLogin: maozierp              # 可选：启动时把 profiles/maozierp.json 里保存的毛子ERP登录态写进插件
   card: ".tile-root[data-key]"
@@ -842,8 +842,8 @@ node tests/smoke-ui.mjs <截图目录>   # 控制台冒烟测试，需先启动 
 
 ### 一、准备（只做一次）
 
-1. 网络出口切到俄罗斯。新加坡出口会被 Ozon 拦下，节点 2 打不开页面。节点 3 的毛子ERP不受影响。
-2. 解压毛子插件到 `D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1`，里面要直接有 `manifest.json`。路径不同就改 `tasks/ozon-pick-review.yaml` 里的 `extension`。
+1. 本项目已内置毛子插件，位置为 `extensions/maozi-plugin-3.4.1/`；更新项目后不需要再配置 `D:` 盘路径。若手工复制项目，请保留该目录及其中的 `manifest.json`。
+2. 使用能正常访问 Ozon 的网络即可；工作流不再强制指定俄罗斯代理。
 3. 安装并启动：`pnpm install`、`pnpm build`、`pnpm start`，打开 http://127.0.0.1:8787。
 4. 保存毛子ERP登录态：控制台"任务"页点"登录站点"，地址填 `https://ozon.maozierp.com/`，名称填 `maozierp`，保持“同时打开浏览器窗口”勾选，在弹出的窗口（或“实时画面”）里登录，再在“实时画面”里点"保存登录态"（不点不会保存，保存后提示条会显示“读到 N 个店铺”）。节点 2 的插件和节点 3 的页面都用这一份。
 5. 把词表放进 `sheets/`（或在节点输入里点表格文件旁的上传按钮传 `.xlsx`）。不用改任何文件：节点 1 的分表、取词的列、筛选条件都在控制台里从表格本身选，列名换了也不用改。
