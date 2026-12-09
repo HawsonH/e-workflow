@@ -274,7 +274,7 @@ ozon:
 - 浮窗支持搜索、按检索词筛选、只看待决定，表头可以全选，点行选择，Shift 连选，也能反选。底部有“批准所选”“跳过所选”“剩余全部跳过”。一次批准超过 20 个会二次确认，浮窗里显示剩余时间。
 - 单独运行的任务（不经工作流）仍在运行记录页的“复核”标签里决定。由工作流触发的运行，在运行记录页只读，并提示去工作流页处理。接口 `GET`/`POST /api/runs/:id/review` 不变。
 - 输出字段：`term`、`sku`、`title`、`url`、`sales`、`turnover`、`listedAt`、`isNew`、`reasons`、`favorited`、`reviewed`，下游节点可以用 `{{节点.first.sku}}` 之类引用。
-- 网络出口必须是俄罗斯。新加坡出口会得到 403 和"Выключите VPN"页面；换成俄罗斯节点后，全新的浏览器配置也能直接打开 ozon.ru。
+- Ozon 选品直接使用运行电脑的网络；任务不再强制配置俄罗斯节点或独立代理。若 Ozon 自身返回网络、地区或验证码页面，请在“实时画面”查看并按页面提示处理。
 - 和表格节点、普通任务一样能看记录、下载 CSV，也能在工作流里当节点用，承接上游节点传来的检索词（例如表格节点的 `{{terms节点.first.terms}}`）。
 - 仓库里有两个选品任务：`tasks/ozon-pick.yaml` 是只看不点的版本（`review: false`、`favorite: false`），`tasks/ozon-pick-review.yaml` 是闭环用的版本（`review: true`、`favorite: true`，命中的商品先等人工复核，批准的才点心形）。`workflows/maozi-flow.json` 把表格节点、`ozon-pick-review.yaml`、`maozi-batch-list.yaml` 串成三节点工作流。
 
@@ -389,7 +389,7 @@ ozonImage:
 - 图片来源是 URL 时，先用 Node 的 `fetch` 下载字节，再按文件上传；不是依赖插件源码里出现过、但没有实测过的 `url` 表单字段。
 - 上传请求在页面上下文里用 `fetch` 发出，带着浏览器自己的 cookie，不需要插件注入的任何请求头。
 - 输出字段：`url`（结果页地址）、`imageId`、`imageSrc`、`source`（`url` 或 `file`）、`input`（填的原始值），下游节点可以用 `{{节点.first.url}}` 引用。
-- 网络出口必须是俄罗斯，和 `ozon` 节点一样；打不开 ozon.ru 或反爬验证页一直不过，会在 `timeoutMs` 后报错退出。
+- 使用运行电脑的当前网络，不再要求俄罗斯节点；打不开 ozon.ru 或反爬验证页一直不过，会在 `timeoutMs` 后报错退出。
 - 仓库里有示例任务 `tasks/ozon-image-search.yaml`。
 
 **关于插件本身的安全提示**（基于项目内 `maozi-plugin-3.4.1-技术解析.md` 对 3.4.1 版本的静态分析，不构成"可安全使用"的结论）：

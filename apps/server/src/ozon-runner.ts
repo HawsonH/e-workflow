@@ -10,7 +10,6 @@ import type { RunEvent, RunResult } from './runner'
 import { loginDbe } from './dbe-plugin'
 import { type OzonSpec, type RawOzonSpec, settleOzon, type Task } from './schema'
 import { abortableSleep, errMsg } from './util'
-import { startRussiaProxy } from './russia-proxy'
 
 export interface OzonRunOptions {
   files: RunFiles
@@ -648,18 +647,15 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
   const userDataDir = join(paths.extProfiles, specResolved.profile)
   const extensionDir = fromRoot(paths, specResolved.extension)
   let context: BrowserContext
-  let managedProxy: Awaited<ReturnType<typeof startRussiaProxy>> | undefined
   try {
-    if (specResolved.proxy === 'clash-russia') { managedProxy = await startRussiaProxy(); log('info', '选品使用独立俄罗斯线路') }
     log('info', `浏览器: ${resolveExtensionBrowser().source}`)
     context = await launchPersistentBrowserContext({
       userDataDir,
-      proxy: managedProxy?.url ?? specResolved.proxy,
+      proxy: specResolved.proxy,
       extensionDir,
       recordVideoDir: recordingDir(files.dir),
     })
   } catch (e) {
-    await managedProxy?.close()
     const message = firstLine(errMsg(e))
     log('error', message)
     files.finalizeCsv()
@@ -888,7 +884,6 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
     signal.removeEventListener('abort', onAbort)
     opts.onPage?.(null)
     await context.close().catch(() => undefined)
-    await managedProxy?.close()
     files.finalizeCsv()
   }
 

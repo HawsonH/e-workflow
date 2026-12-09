@@ -16,7 +16,6 @@ ozon:
   separator: "；"
   extension: "D:/Download/maozi-plugin-3.4.1/maozi-plugin-3.4.1"
   profile: ozon-edge
-  proxy: clash-russia
   erpLogin: maozierp
   rules:
     newBadge: true
