@@ -31,16 +31,21 @@ export function LoginsPage({ go, toast }: Shared) {
     try { const s = await api.open1688Login(); go('live', s.id) }
     catch (e) { toast(errorText(e), true) } finally { setBusy('') }
   }
+  const openLotmi = async () => {
+    setBusy('lotmi')
+    try { const s = await api.openLotmiSellerLogin(); go('live', s.id) }
+    catch (e) { toast(errorText(e), true) } finally { setBusy('') }
+  }
   return <>
     <div className="bar"><h1>登录状态</h1><span className="grow" /><button className="btn" onClick={() => setDialog('')}><KeyRound size={15} /> 登录其他站点</button><button className="btn icon" title="刷新" aria-label="刷新" onClick={load}><RefreshCw size={15} /></button></div>
     <div className="content" style={{ display: 'block', padding: 16, overflow: 'auto' }}>
       <div className="bar" style={{ flexWrap: 'wrap', gap: 12 }}><strong>1688</strong><span className="muted">使用识图节点的浏览器配置</span><span className="grow" /><button className="btn" disabled={!!busy} onClick={() => void open1688()}><KeyRound size={15} /> 登录 1688</button></div>
       {sites.map((s) => <div className="bar" key={s.profile} style={{ flexWrap: 'wrap', gap: 12 }}>
         <strong>{s.label}</strong><span className="muted">{s.profile}</span>
-        <span className={`tag ${!s.saved || s.tokenOk === false ? 'warn' : 'ok'}`}>{!s.saved ? '未保存' : s.tokenOk === false ? '缺少登录信息' : '已保存'}</span>
-        {s.savedAt && <span className="muted">保存于 {fmtTime(s.savedAt)}</span>}<span className="grow" />
+        <span className={`tag ${!s.saved || s.tokenOk === false ? 'warn' : 'ok'}`}>{s.persistent ? (s.verifiedAt ? '已验证' : '待刷新验证') : !s.saved ? '未保存' : s.tokenOk === false ? '缺少登录信息' : '已保存'}</span>
+        {s.savedAt && <span className="muted">{s.persistent ? '刷新于' : '保存于'} {fmtTime(s.savedAt)}</span>}<span className="grow" />
         {s.profile === 'maozierp' && <button className="btn" disabled={!!busy} onClick={() => void check()}>检测</button>}
-        <button className="btn" disabled={!!busy} onClick={() => void open(s)}><KeyRound size={15} /> {s.saved ? '重新登录' : '登录'}</button>
+        {s.profile === 'ozon-seller-16' ? <button className="btn" disabled={!!busy} onClick={() => void openLotmi()}><KeyRound size={15} /> 登录 Lotmi</button> : <button className="btn" disabled={!!busy} onClick={() => void open(s)}><KeyRound size={15} /> {s.saved ? '重新登录' : '登录'}</button>}
       </div>)}
     </div>
     {dialog !== null && <LoginDialog profiles={profiles} initialProfile={dialog} onCancel={() => setDialog(null)} onOpened={(id) => { setDialog(null); go('live', id) }} toast={toast} />}

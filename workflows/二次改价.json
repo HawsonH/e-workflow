@@ -1,5 +1,5 @@
 {
-  "name": "二次改价（出单改价）",
+  "name": "【出单调价】首出订单商品核对成本与利润修正价格",
   "inputs": {
     "shop": { "label": "店铺", "pick": "sellerShop", "default": "" },
     "channel": { "label": "运费渠道", "type": "choice", "options": ["rFBS 邮政直邮", "rFBS OGL"], "default": "rFBS 邮政直邮" },

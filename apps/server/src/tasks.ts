@@ -106,7 +106,6 @@ function outputFields(task: Task): string[] {
       '名称',
       '进货价',
       '同款数',
-      '剔除数',
       '最低价₽',
       '销量前三价₽',
       '平均价₽',

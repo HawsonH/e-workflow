@@ -600,6 +600,10 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
     const s = await manager.openPersistentLogin('ali1688', 'https://s.1688.com')
     return reply.code(201).send({ id: s.id, url: s.url, profile: s.profile })
   })
+  app.post('/api/sessions/lotmi-seller', async (_req, reply) => {
+    const s = await manager.openPersistentLogin('ozon-seller-16', 'https://seller.lotmi-market.com/app/products')
+    return reply.code(201).send({ id: s.id, url: s.url, profile: s.profile })
+  })
   app.post<{ Body: { url?: unknown; profile?: unknown; headless?: unknown } }>('/api/sessions', async (req, reply) => {
     const b = req.body ?? {}
     if (typeof b.url !== 'string' || !isHttp(b.url)) throw new HttpError(400, 'url must be an absolute http(s) URL')

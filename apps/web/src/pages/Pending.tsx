@@ -56,6 +56,7 @@ export function PendingPage({ go, toast }: Shared) {
   const [now, setNow] = useState(() => Date.now())
   const [loginProfile, setLoginProfile] = useState<string | null>(null)
   const [skuReview, setSkuReview] = useState<string | null>(null)
+  const [reviewItem, setReviewItem] = useState<PendingItem | null>(null)
 
   const load = useCallback(() => {
     api
@@ -87,10 +88,7 @@ export function PendingPage({ go, toast }: Shared) {
   const logins = runs.filter((r) => r.status === 'running').flatMap((r) => r.nodes.filter((n) => n.login).map((n) => ({ run: r, node: n, login: n.login! })))
 
   const openAnnotate = (i: PendingItem) => go('annotate', i.runId)
-  const openReview = (i: PendingItem) => {
-    go('runs', i.runId)
-    toast(`已跳转到「${i.task}」的运行记录，打开"复核"标签查看候选商品`)
-  }
+  const closeReview = () => { setReviewItem(null); load() }
 
   return (
     <>
@@ -149,7 +147,7 @@ export function PendingPage({ go, toast }: Shared) {
               {review.map((i) => {
                 const left = timeLeft(i.deadline, now)
                 return (
-                  <button key={`${i.workflowRunId}:${i.nodeId}`} className="pending-card" onClick={() => openReview(i)}>
+                  <button key={`${i.workflowRunId}:${i.nodeId}`} className="pending-card" onClick={() => setReviewItem(i)}>
                     <span className="pending-card-title">{i.workflowName}</span>
                     <span className="muted">
                       {i.task} · {fmtTime(i.createdAt)}
@@ -172,6 +170,7 @@ export function PendingPage({ go, toast }: Shared) {
       </div>
       {loginProfile !== null && <LoginDialog profiles={[]} initialProfile={loginProfile} onCancel={() => setLoginProfile(null)} onOpened={(id) => { setLoginProfile(null); go('live', id) }} toast={toast} />}
       {skuReview && <Dialog title="重复 SKU 确认" wide onClose={() => setSkuReview(null)} actions={<button className="btn" onClick={() => setSkuReview(null)}>关闭</button>}><ReviewPanel runId={skuReview} /></Dialog>}
+      {reviewItem && <Dialog title={`复核 ${reviewItem.nodeId}`} wide onClose={closeReview} actions={<button className="btn" onClick={closeReview}>关闭</button>}><ReviewPanel key={reviewItem.runId} runId={reviewItem.runId} onPending={load} /></Dialog>}
     </>
   )
 }

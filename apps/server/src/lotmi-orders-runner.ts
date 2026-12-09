@@ -188,7 +188,7 @@ export async function runLotmiOrders(task: Task, opts: Options): Promise<RunResu
       await settleNavigation(page, signal)
       const deadline = Date.now() + spec.loginTimeout
       await waitOutAntibot(page, log, spec.loginTimeout, signal)
-      const shopName = '[data-onboarding-target="headerCompanyName"] .n2d-p9, .n2d-m2', shopItem = '[data-widget="currentSellerInfo"] [role="menuitem"], [data-widget="currentSellerInfo"] li'
+      const shopName = '[data-widget="currentSellerInfo"] .n2d-m2, [data-onboarding-target="headerCompanyName"] .n2d-p9', shopItem = '[data-widget="currentSellerInfo"] [role="menuitem"], [data-widget="currentSellerInfo"] li'
       await page.waitForFunction(() => /\/auth\/|\/registration\/signin|ozon\.ru\/login/i.test(location.href) || !!document.querySelector('[data-onboarding-target="headerCompanyName"] .n2d-p9, .n2d-m2'), undefined, { timeout: 15000 }).catch(() => undefined)
       let shop = await readShopSwitcherSettled(page, shopItem, shopName, signal)
       if (!shop.current && isOzonSellerLoginUrl(page.url())) throw new Error('Lotmi 登录状态已失效，请在登录状态中重新登录并保存，然后重新运行节点')

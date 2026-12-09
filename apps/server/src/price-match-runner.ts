@@ -615,7 +615,6 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
 
   const emptyPriceCols = {
     '同款数': 0,
-    '剔除数': 0,
     '最低价₽': '',
     '销量前三价₽': '',
     '平均价₽': '',
@@ -653,7 +652,6 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
     return {
       ...base,
       '同款数': st.count,
-      '剔除数': st.removed.length,
       '最低价₽': st.min ?? '',
       '销量前三价₽': ranked.map((c) => c.price ?? '').join(' / '),
       '平均价₽': st.mean ?? '',

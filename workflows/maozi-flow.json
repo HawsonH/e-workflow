@@ -1,25 +1,26 @@
 {
-  "name": "选品到上架",
+  "name": "【表格跟卖】全自动批量表格关键词选品与上架",
   "inputs": {
     "shop": {
+      "default": "Hiiot",
       "label": "上架店铺（登录毛子ERP后自动读取）",
       "pick": "shop"
     },
     "warehouse": {
-      "default": "不选择仓库",
+      "default": "平台OGL 模式",
       "label": "仓库（所选店铺名下的仓库）",
       "pick": "warehouse",
       "of": "shop"
     },
     "priceFactor": {
-      "default": "3",
+      "default": "2",
       "label": "售价 = 原售价 x 这个倍数",
       "type": "number",
       "min": 0.01,
       "max": 1000
     },
     "strikeFactor": {
-      "default": "4.5",
+      "default": "3",
       "label": "划线价 = 原售价 x 这个倍数（要比售价的倍数大）",
       "type": "number",
       "min": 0.01,
@@ -38,7 +39,10 @@
       "default": "确定上架到Ozon",
       "label": "最后点的按钮：确定上架到Ozon = 真正上架；取 消 = 只演练不提交",
       "type": "choice",
-      "options": ["确定上架到Ozon", "取 消"]
+      "options": [
+        "确定上架到Ozon",
+        "取 消"
+      ]
     }
   },
   "nodes": [
@@ -69,7 +73,10 @@
       "id": "sku_check",
       "task": "sku-check.yaml",
       "join": "all",
-      "inputs": { "source": "{{ozon.runId}}", "shop": "{{input.shop}}" },
+      "inputs": {
+        "source": "{{ozon.runId}}",
+        "shop": "{{input.shop}}"
+      },
       "x": 640,
       "y": 100
     },
@@ -92,7 +99,10 @@
       "id": "sku_record",
       "task": "sku-record.yaml",
       "join": "all",
-      "inputs": { "listing": "{{erp.runId}}", "source": "{{sku_check.runId}}" },
+      "inputs": {
+        "listing": "{{erp.runId}}",
+        "source": "{{sku_check.runId}}"
+      },
       "x": 1240,
       "y": 100
     }

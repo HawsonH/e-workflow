@@ -1,5 +1,5 @@
 {
-  "name": "表格识图比价",
+  "name": "【货盘分析】：对比前端同款销售连接数、最低价与销量前3连接数据",
   "inputs": {
     "book": {
       "default": "七遇集团现货货盘表(广州百媚化妆品：莫).xlsx",
@@ -13,16 +13,19 @@
       "of": "book"
     },
     "nameCol": {
+      "default": "产品名称",
       "label": "名称列",
       "pick": "column",
       "of": "tab"
     },
     "costCol": {
+      "default": "售价",
       "label": "进货价列",
       "pick": "column",
       "of": "tab"
     },
     "imageCol": {
+      "default": "产品图片",
       "label": "图片列",
       "pick": "column",
       "of": "tab"

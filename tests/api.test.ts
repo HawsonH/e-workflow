@@ -242,6 +242,23 @@ describe('schedules', () => {
 })
 
 describe('interactive session', () => {
+  it('automatically overwrites the named profile during the session and on close', async () => {
+    const open = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ url: `${fixture.url}/form`, profile: 'auto-profile' }) })
+    expect(open.status).toBe(201)
+    const id = open.json.id as string
+    const page = a.manager.livePage(id)!
+    await page.evaluate(() => localStorage.setItem('auto-test', 'first'))
+    await (a.manager as any).sweepSessions()
+    expect(readFileSync(join(root, 'profiles', 'auto-profile.json'), 'utf8')).toContain('first')
+    expect((await api('/api/sessions')).json.find((s: any) => s.id === id).savedAt).toBeTruthy()
+    await page.evaluate(() => localStorage.setItem('auto-test', 'second'))
+    expect((await api(`/api/sessions/${id}`, { method: 'DELETE' })).status).toBe(204)
+    const state = readFileSync(join(root, 'profiles', 'auto-profile.json'), 'utf8')
+    expect(state).toContain('second')
+    expect(state).not.toContain('first')
+    await api('/api/profiles/auto-profile', { method: 'DELETE' })
+  }, 60_000)
+
   it('streams frames and obeys clicks, typing and navigation over the socket', async () => {
     const open = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ url: `${fixture.url}/form` }) })
     expect(open.status).toBe(201)

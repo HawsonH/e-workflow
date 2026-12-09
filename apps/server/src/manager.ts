@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, rmSync } from 'node:fs'
+import { rename, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { launchBrowser, launchPersistentBrowserContext, newContext } from './browser'
@@ -111,6 +112,8 @@ export interface Session {
   profile: string | null
   createdAt: string
   lastUsed: number
+  savedAt: string | null
+  saveError: string | null
   browser: Browser | null
   context: BrowserContext
   page: Page
@@ -127,6 +130,7 @@ export class Manager {
   private active = new Map<string, Job>()
   private pages = new Map<string, Page>()
   private sessions = new Map<string, Session>()
+  private sessionSaves = new Map<string, Promise<void>>()
   private stopping = false
   private sweeper: NodeJS.Timeout
   readonly sku: SkuDatabase
@@ -140,7 +144,7 @@ export class Manager {
     this.sku = new SkuDatabase(store)
     this.sku.importHistory(paths)
     this.events.setMaxListeners(100)
-    this.sweeper = setInterval(() => void this.sweepSessions(), 60_000)
+    this.sweeper = setInterval(() => void this.sweepSessions(), 10_000)
     this.sweeper.unref()
   }
 
@@ -489,12 +493,14 @@ export class Manager {
   /* --------------------------------------------------------- sessions */
 
   listSessions(): Omit<Session, 'browser' | 'context' | 'page'>[] {
-    return [...this.sessions.values()].map(({ id, url, profile, createdAt, lastUsed }) => ({
+    return [...this.sessions.values()].map(({ id, url, profile, createdAt, lastUsed, savedAt, saveError }) => ({
       id,
       url,
       profile,
       createdAt,
       lastUsed,
+      savedAt,
+      saveError,
     }))
   }
 
@@ -515,6 +521,8 @@ export class Manager {
         profile: o.profile ?? null,
         createdAt: new Date().toISOString(),
         lastUsed: Date.now(),
+        savedAt: null,
+        saveError: null,
         browser,
         context,
         page,
@@ -539,7 +547,7 @@ export class Manager {
     try {
       const page = context.pages()[0] ?? await context.newPage()
       const id = 's-' + Math.random().toString(36).slice(2, 8)
-      const session: Session = { id, url, profile, createdAt: new Date().toISOString(), lastUsed: Date.now(), browser: null, context, page }
+      const session: Session = { id, url, profile, createdAt: new Date().toISOString(), lastUsed: Date.now(), savedAt: null, saveError: null, browser: null, context, page }
       this.sessions.set(id, session)
       context.on('close', () => { this.sessions.delete(id) })
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => undefined)
@@ -556,24 +564,43 @@ export class Manager {
       (new URL(s.page.url()).hostname === 'seller.lotmi-market.com' && /\/app\/products\/?$/i.test(new URL(s.page.url()).pathname) && await s.page.getByText(/商品列表|Список товаров/i).first().isVisible().catch(() => false))
     ))
     if (!sellerReady) {
+      s.saveError = '请先完成 Lotmi 卖家后台登录并确认店铺显示'
       throw new HttpError(409, '请先完成 Lotmi 卖家后台登录并确认店铺显示，再保存登录态')
     }
-    const file = join(this.paths.profiles, `${profile}.json`)
-    await s.context.storageState({ path: file })
-    s.profile = profile
+    const previous = this.sessionSaves.get(id) ?? Promise.resolve()
+    const save = previous.catch(() => undefined).then(async () => {
+      const file = join(this.paths.profiles, `${profile}.json`)
+      const tmp = join(this.paths.profiles, `.${profile}.${id}.tmp`)
+      try {
+        const state = await s.context.storageState()
+        await writeFile(tmp, JSON.stringify(state))
+        await rename(tmp, file)
+        s.profile = profile
+        s.savedAt = new Date().toISOString()
+        s.saveError = null
+      } catch (e) {
+        await unlink(tmp).catch(() => undefined)
+        s.saveError = errMsg(e)
+        throw e
+      }
+    })
+    this.sessionSaves.set(id, save)
+    try { await save } finally { if (this.sessionSaves.get(id) === save) this.sessionSaves.delete(id) }
     return profile
   }
 
   async closeSession(id: string): Promise<void> {
     const s = this.sessions.get(id)
     if (!s) throw new HttpError(404, 'session not found')
-    await s.context.close().catch(() => undefined)
+    if (s.browser && s.profile) await this.saveSession(id, s.profile)
+    await s.context.close()
   }
 
   private async sweepSessions(): Promise<void> {
     const cutoff = Date.now() - SESSION_IDLE_MS
     for (const s of [...this.sessions.values()]) {
-      if (s.lastUsed < cutoff) await s.context.close().catch(() => undefined)
+      if (s.lastUsed < cutoff) await this.closeSession(s.id).catch(() => undefined)
+      else if (s.browser && s.profile) await this.saveSession(s.id, s.profile).catch((e) => { s.saveError = errMsg(e) })
     }
   }
 
@@ -588,7 +615,7 @@ export class Manager {
     }
     for (const job of this.active.values()) job.controller.abort()
     for (let i = 0; i < 100 && this.active.size > 0; i++) await new Promise((r) => setTimeout(r, 100))
-    await Promise.all([...this.sessions.values()].map((s) => s.context.close().catch(() => undefined)))
+    await Promise.all([...this.sessions.values()].map((s) => this.closeSession(s.id).catch((e) => { console.error(`保存登录态失败 ${s.profile}: ${errMsg(e)}`) })))
     await this.pool.closeAll()
     await this.loginPool.closeAll()
   }

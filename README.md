@@ -47,29 +47,13 @@ pnpm cli doctor       # 查看会用哪个浏览器
 ## 命令行
 
 ```powershell
-pnpm cli validate demo-list.yaml           # 只检查任务文件
-pnpm cli run demo-list.yaml                # 立即运行，默认无界面
-pnpm cli run demo-list.yaml --headed       # 显示浏览器窗口
-pnpm cli run demo-list.yaml --max-pages 2 --max-items 20
-pnpm cli run demo-form.yaml --input text=你好   # 给任务的输入赋值，可重复
-pnpm cli run demo-list.yaml --resume <run-id>   # 接着上次的结果继续
+pnpm cli validate sheet-terms.yaml         # 只检查任务文件
+pnpm cli run sheet-terms.yaml --input book=词表.xlsx --input tab=主表 --input columns='["检索词"]'
+pnpm cli run ozon-pick.yaml --input terms=кроссовки；палатка
 pnpm cli login shop https://example.com/login   # 打开窗口手动登录，回车保存
 ```
 
 任务文件名不带路径时从 `tasks/` 里找。
-
-## 试一试
-
-`tasks/` 里有四个演示任务。前三个对应 `tests/fixture-server.ts` 这个本地小站点（分页列表、详情页、表单、登录墙），`demo-terms.yaml` 读 `sheets/demo-terms.xlsx`，不需要浏览器。
-
-```powershell
-pnpm fixture                                # 启动演示站点 http://127.0.0.1:8799
-pnpm cli run demo-list.yaml                 # 列表翻页加详情页，抓 10 条
-pnpm cli run demo-form.yaml                 # 填表、点击、等待、截图
-pnpm cli login demo http://127.0.0.1:8799/login
-pnpm cli run demo-login.yaml                # 带登录态访问 /private
-pnpm cli run demo-terms.yaml                # 读表格，取 S 级、风险中低的检索词
-```
 
 ## 任务文件
 
@@ -194,7 +178,7 @@ sheet:
 
 ```yaml
 inputs:
-  book: { label: 表格文件, default: demo-terms.xlsx, pick: workbook }
+  book: { label: 表格文件, pick: workbook }
   tab: { label: 分表, pick: worksheet, of: book }
 sheet:
   file: "${input.book}"
@@ -234,7 +218,7 @@ sheet:
 - 输出只有一条数据：`terms`（用分隔符连起来的词）、`count`（词的个数）、`rows`（命中的行数）。下游节点写 `{{节点.first.terms}}`。
 - 传给下游的值最长 5000 个字符。词太多时，下游节点会因为超长而失败，请拆成几个分表或收紧 `where`。
 - 没有命中任何行时，这次运行成功但没有数据，引用它的下游节点会失败，错误里写明该节点没有数据。
-- 命令行也能用：`pnpm cli run demo-terms.yaml --input tab=备用`。
+- 命令行也能用：`pnpm cli run sheet-terms.yaml --input book=词表.xlsx --input tab=主表 --input columns='["检索词"]'`。
 
 ### Ozon 选品节点
 
@@ -715,8 +699,6 @@ pricing:
 
 某个节点的任务文件缺失或配置有误，只在轮到它运行时让这一个节点失败（画布变红，点它能看到原因），其他节点照常运行；下游节点按连线条件决定接着跑还是跳过。这类问题在底部提示栏显示为黄色提示，不会禁用“运行”。真正拦住“运行”的是工作流本身有问题，比如名称没填、一个节点没有任何任务、或输入引用了不存在的节点。
 
-`workflows/demo-flow.json` 是一个现成的例子：`demo-list` 成功后运行 `demo-form`，失败则改走 `demo-login`（先启动 `pnpm fixture`）。
-
 ### 在节点上选参数
 
 - 节点只显示任务名称和固定的输入控件，不显示节点 ID、任务文件名或状态文字；节点状态改用边框颜色表达（排队、运行、成功、失败、已跳过、待复核各有自己的颜色）。默认显示表格文件和分表，侧栏每个输入旁的图钉按钮可以固定或取消固定任意输入。
@@ -731,12 +713,12 @@ pricing:
 
 ```json
 {
-  "name": "demo-flow",
+  "name": "表格取词并选品",
   "nodes": [
-    { "id": "list", "task": "demo-list.yaml", "join": "all", "x": 40, "y": 110 },
-    { "id": "form", "task": "demo-form.yaml", "join": "all", "x": 340, "y": 40 }
+    { "id": "terms", "task": "sheet-terms.yaml", "join": "all", "x": 40, "y": 110 },
+    { "id": "ozon", "task": "ozon-pick.yaml", "join": "all", "x": 340, "y": 40 }
   ],
-  "edges": [{ "from": "list", "to": "form", "when": "success" }]
+  "edges": [{ "from": "terms", "to": "ozon", "when": "success" }]
 }
 ```
 
@@ -772,17 +754,16 @@ pricing:
 
 ```json
 {
-  "name": "demo-flow",
-  "inputs": { "who": { "default": "anyone" } },
+  "name": "表格取词并选品",
   "nodes": [
-    { "id": "list", "task": "demo-list.yaml", "inputs": {}, "x": 40, "y": 110 },
-    { "id": "form", "task": "demo-form.yaml", "inputs": { "text": "{{list.first.title}}" }, "x": 340, "y": 40 }
+    { "id": "terms", "task": "sheet-terms.yaml", "inputs": {}, "x": 40, "y": 110 },
+    { "id": "ozon", "task": "ozon-pick.yaml", "inputs": { "terms": "{{terms.first.terms}}" }, "x": 340, "y": 40 }
   ],
-  "edges": [{ "from": "list", "to": "form", "when": "success" }]
+  "edges": [{ "from": "terms", "to": "ozon", "when": "success" }]
 }
 ```
 
-`demo-flow` 里 `form` 的 `text` 绑定了 `{{list.first.title}}`，运行后页面上的 `#out` 是 `got:商品 1`（再加上任务里点“later”按钮追加的 ` later`）。
+上例里 `ozon` 的 `terms` 绑定了 `{{terms.first.terms}}`，会把表格节点输出的检索词传给 Ozon 选品节点。
 
 - 节点的 `inputs` 以任务的输入名为键。没写的输入用任务里的默认值，任务没有默认值就必须写。
 - 只能引用上游节点：被引用的节点必须有连线（可以隔几个节点）通到当前节点，这样它一定先跑完。引用自己、引用不存在的节点、引用没有连线的节点，保存时就会报错。
@@ -843,7 +824,7 @@ node tests/smoke-ui.mjs <截图目录>   # 控制台冒烟测试，需先启动 
 
 要看到真实窗口（带鼠标指针、插件面板、浏览器外框）和 Excel 这类文档，用屏幕区域录制，只录目标窗口所在的矩形，不录整个桌面（桌面上有聊天软件等个人窗口）。`recordings/screen-1` 就是这样录的：
 
-- `01-文档-词表Excel.mp4`：Excel 打开 `sheets/demo-terms.xlsx`，在两个工作表之间翻页（节点 1 的输入）。
+- `01-文档-词表Excel.mp4`：Excel 打开业务词表，在工作表之间翻页（节点 1 的输入）。
 - `02-Ozon页面-毛子插件.mp4`：Edge 在 ozon.ru 逐个检索 3 个词条，卡片上注入了毛子ERP插件的数据面板（节点 2，只看不点，没有收藏）。录制时 Clash 临时切到 `俄罗斯` 节点，录完已切回 `新加坡 2`。
 - `03-毛子ERP页面-演练.mp4`：毛子ERP收藏夹，筛选未上架、勾选、打开"一键上架到OZON"、选店铺、生成货号、填售价和划线价，最后点"取 消"（节点 3 的演练，没有提交）。
 
@@ -914,7 +895,7 @@ node tests/smoke-ui.mjs <截图目录>   # 控制台冒烟测试，需先启动 
 | 店铺下拉框读不到，提示登录已过期或还没有登录态 | 点下拉框旁的“去登录毛子ERP”，登录后在实时画面点“保存登录态”（名称 `maozierp`），再点“重新读取店铺” |
 | 登录了但没有任何反馈 | 登录不会自动保存。在“实时画面”点“保存登录态”才会写文件；在自己的 Edge 或 Chrome 里登录的不会进入控制台的浏览器 |
 | 实时画面一直连不上，页面是空白 | 这个会话的页面已被关掉。关闭该会话，重新“登录站点”开一个 |
-| 节点 1 报“没有名为“词表”的分表” | 用的是旧任务 `demo-terms.yaml`，分表没选。改用 `sheet-terms.yaml`，在控制台选分表 |
+| 节点 1 报“没有名为“词表”的分表” | 所选分表不存在。使用 `sheet-terms.yaml` 并在控制台重新选择分表 |
 | 节点 1 报“筛选条件不是有效的 JSON” | 筛选条件被手改坏了。在节点输入里重新用控件勾选，会写出合法的值 |
 | 节点 2 出现验证码 | 在"实时画面"里手动通过，脚本不处理验证码 |
 | 节点 2 结束但节点 3 失败，说节点没有数据 | 复核时一个都没批准。重跑并至少批准一个 |
@@ -931,7 +912,6 @@ node tests/smoke-ui.mjs <截图目录>   # 控制台冒烟测试，需先启动 
 ### 五、不用控制台，用命令行逐个跑
 
 ```powershell
-pnpm cli run demo-terms.yaml
 pnpm cli run ozon-pick.yaml --input terms="кроссовки；палатка"
 pnpm cli run sheet-terms.yaml --input book=词表.xlsx --input tab=主表 --input columns='["核心俄语热搜词"]' --input filters='{"优先级":["S"]}'
 pnpm cli run maozi-batch-list.yaml --input shop="zqwanju shop" --input warehouse="不选择仓库" --input sku=3972167731,6018787479 --input finalButton="取 消"

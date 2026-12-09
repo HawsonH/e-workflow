@@ -13,7 +13,7 @@ import { attrsOf, columnOf } from './xlsx'
 
 interface Manifest { file: string; kind: string; headers: Record<string, number | null>; selected: { sheet: string; row: number; hasImage: boolean }[] }
 type Options = { files: RunFiles; paths: Paths; signal: AbortSignal; inputs?: Record<string, string> }
-const OZON = ['同款数', '剔除数', '最低价₽', '销量前三价₽', '平均价₽', '最低价¥', '销量前三价¥', '销量前三月销量', '销量前三链接', '平均价¥', '同款价格₽', '同款商品明细', '同款链接', '搜索链接', '状态', '提示']
+const OZON = ['同款数', '最低价₽', '销量前三价₽', '平均价₽', '最低价¥', '销量前三价¥', '销量前三月销量', '销量前三链接', '平均价¥', '同款价格₽', '同款商品明细', '同款链接', '搜索链接', '状态', '提示']
 const ALI = ['同款数', '成本价', '最低价¥', '最高前三价¥', '平均价¥', '同款商品明细', '同款链接', '搜索链接', '状态', '提示']
 const key = (sheet: unknown, row: unknown) => JSON.stringify([String(sheet), Number(row)])
 const xmlText = (value: unknown) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')

@@ -97,6 +97,8 @@ export interface SellerShopCache {
   updatedAt: string
 }
 
+export interface SellerShopsRefresh { runId: string }
+
 export interface SheetFile {
   file: string
   size: number
@@ -180,6 +182,8 @@ export interface LoginStatus {
   saved: boolean
   savedAt: string | null
   tokenOk: boolean | null
+  persistent?: boolean
+  verifiedAt?: string | null
 }
 
 export interface WorkflowNodeDef {
@@ -260,6 +264,8 @@ export interface SessionInfo {
   id: string
   url: string
   profile: string | null
+  savedAt: string | null
+  saveError: string | null
 }
 
 export interface LogEntry {
@@ -455,7 +461,7 @@ export const api = {
   clearSkus: () => call<{ ok: boolean; cleared: { products: number; listings: number; events: number } }>('POST', '/api/skus/clear'),
 
   sellerShops: () => call<SellerShopCache | null>('GET', '/api/ozon-seller/shops'),
-  refreshSellerShops: () => call<{ runId: string }>('POST', '/api/ozon-seller/shops/refresh'),
+  refreshSellerShops: () => call<SellerShopsRefresh>('POST', '/api/ozon-seller/shops/refresh'),
   focusLiveWindow: (id: string) => call<void>('POST', `/api/live/${q(id)}/focus`),
 
   runs: (limit = 200) => call<Run[]>('GET', `/api/runs?limit=${limit}`),
@@ -510,6 +516,7 @@ export const api = {
   deleteProfile: (name: string) => call<void>('DELETE', `/api/profiles/${q(name)}`),
   sessions: () => call<SessionInfo[]>('GET', '/api/sessions'),
   open1688Login: () => call<SessionInfo>('POST', '/api/sessions/ali1688', {}),
+  openLotmiSellerLogin: () => call<SessionInfo>('POST', '/api/sessions/lotmi-seller', {}),
   openSession: (o: { url: string; profile?: string; headless?: boolean }) => call<SessionInfo>('POST', '/api/sessions', o),
   saveSession: (id: string, profile: string) => call<{ profile: string }>('POST', `/api/sessions/${q(id)}/save`, { profile }),
   closeSession: (id: string) => call<void>('DELETE', `/api/sessions/${q(id)}`),

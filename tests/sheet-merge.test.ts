@@ -37,6 +37,7 @@ describe('spreadsheet result merge', () => {
     const out = readFileSync(join(files.dir, 'downloads', String(files.readItems()[0].file)))
     const result = openWorkbook('output.xlsx', out)
     const a = result.rows('A'), b = result.rows('B')
+    expect(a[0]).not.toContain('Ozon_剔除数')
     const statusCol = a[0].indexOf('Ozon_状态'), priceCol = b[0].indexOf('Ozon_最低价¥'), aliCol = a[0].indexOf('1688_状态')
     expect(a[1][statusCol]).toBe('未处理或运行失败')
     expect(a[2][statusCol]).toBe('无同款')

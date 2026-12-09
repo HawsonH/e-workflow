@@ -118,7 +118,7 @@ export function App() {
       <nav className="nav" aria-label="主导航">
         <div className="brand">
           <Workflow size={18} />
-          <span>Webspider</span>
+          <span>富瑞宝 老黎工作台</span>
         </div>
         {TABS.map((t) => (
           <button key={t.id} aria-current={view === t.id ? 'page' : undefined} onClick={() => go(t.id)} title={t.label}>

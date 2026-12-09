@@ -4,6 +4,7 @@ import { dbeTokenFromState, hasDbeLoginKey } from './dbe-plugin'
 import { erpTokenFromState } from './ozon-runner'
 import { SAFE_NAME, type Paths } from './paths'
 import type { Task } from './schema'
+import { readSellerShops } from './ozon-seller-store'
 
 /**
  * The logins the workflow engine and the console care about: a Playwright storage state file under
@@ -44,6 +45,9 @@ export interface LoginStatus {
   savedAt: string | null
   /** Whether a usable login token could be read from the saved state. null when not applicable or not saved. */
   tokenOk: boolean | null
+  /** Lotmi uses an ext-profiles browser directory, whose login is verified by a successful shop refresh. */
+  persistent?: boolean
+  verifiedAt?: string | null
 }
 
 function tokenOkFor(kind: LoginKind, stateFile: string): boolean | null {
@@ -62,9 +66,18 @@ export function listLogins(paths: Paths): LoginStatus[] {
       if (f.endsWith('.json')) saved.set(f.slice(0, -5), statSync(join(paths.profiles, f)).mtime.toISOString())
     }
   }
+  const sellerCache = readSellerShops(paths)
   const out: LoginStatus[] = KNOWN_SITES.map((site) => {
     const savedAt = saved.get(site.profile) ?? null
     saved.delete(site.profile)
+    if (site.kind === 'seller') {
+      const profileDir = join(paths.extProfiles, site.profile)
+      const verified = sellerCache !== null && sellerCache.shops.length > 0
+      return {
+        profile: site.profile, label: site.label, url: site.url, saved: existsSync(profileDir),
+        savedAt: verified ? sellerCache.updatedAt : null, tokenOk: null, persistent: true, verifiedAt: verified ? sellerCache.updatedAt : null,
+      }
+    }
     return {
       profile: site.profile,
       label: site.label,

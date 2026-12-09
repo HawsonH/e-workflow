@@ -382,7 +382,7 @@ export interface OzonSellerSelectors {
 }
 
 const ozonSellerSelectorsObject = z.strictObject({
-  shopName: z.string().min(1).default('.n2d-m2'),
+  shopName: z.string().min(1).default('[data-widget="currentSellerInfo"] .n2d-m2, [data-onboarding-target="headerCompanyName"] .n2d-p9'),
   shopItem: z.string().min(1).default('[data-widget="currentSellerInfo"] [role="menuitem"], [data-widget="currentSellerInfo"] li'),
   listRow: z.string().min(1).default('tbody tr'),
   nextPage: z.string().min(1).default('[aria-label="Следующая страница"], button[data-widget="pagination-next"]'),

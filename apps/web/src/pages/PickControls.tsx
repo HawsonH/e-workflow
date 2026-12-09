@@ -37,6 +37,7 @@ interface SellerShopsState {
   error: string | null
   /** True while a refresh run (login + re-read the switcher) is in flight. */
   refreshing: boolean
+  refreshRunId: string | null
 }
 
 /** The seller.ozon.ru shops cached by the last `ozonSeller` run, shared by every `sellerShop` picker on
@@ -46,6 +47,7 @@ function useSellerShops(enabled: boolean): SellerShopsState & { refresh: () => v
   const [cache, setCache] = useState<SellerShopCache | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [refreshRunId, setRefreshRunId] = useState<string | null>(null)
   const load = () =>
     api.sellerShops().then(
       (c) => {
@@ -58,46 +60,37 @@ function useSellerShops(enabled: boolean): SellerShopsState & { refresh: () => v
     if (!enabled) return
     void load()
   }, [enabled])
-  useEffect(() => {
-    if (!refreshing) return
-    // A refresh run opens a real browser and waits for a login, so poll the cache until its updatedAt
-    // moves or ten minutes pass, whichever comes first.
-    const before = cache?.updatedAt ?? ''
-    let stopPolling = false
-    const tick = () =>
-      api.sellerShops().then(
-        (c) => {
-          if (stopPolling) return
-          if (c && c.updatedAt !== before) {
-            setCache(c)
-            setRefreshing(false)
-            stopPolling = true
-          }
-        },
-        () => undefined,
-      )
-    const t = window.setInterval(() => void tick(), 4000)
-    const stop = window.setTimeout(() => {
-      stopPolling = true
-      setRefreshing(false)
-    }, 10 * 60_000)
-    return () => {
-      stopPolling = true
-      window.clearInterval(t)
-      window.clearTimeout(stop)
-    }
-    // cache.updatedAt is only read to seed `before`; re-running on every cache change would restart the poll.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshing])
   const refresh = () => {
     setRefreshing(true)
     setError(null)
-    api.refreshSellerShops().catch((e) => {
-      setRefreshing(false)
-      setError(errorText(e))
-    })
+    api.refreshSellerShops().then(async ({ runId }) => {
+      setRefreshRunId(runId)
+      // Track this exact read-only task, not merely a changed cache timestamp.
+      const deadline = Date.now() + 10 * 60_000
+      for (;;) {
+        const run = await api.run(runId)
+        if (run.status === 'succeeded') {
+          const next = await api.sellerShops()
+          if (next?.shops.length) { setCache(next); setError(null); setRefreshRunId(null) }
+          else setError('店铺列表刷新完成，但没有读取到店铺。请在 Lotmi 后台确认店铺切换菜单可见后重试。')
+          setRefreshing(false)
+          return
+        }
+        if (run.status === 'failed' || run.status === 'cancelled') {
+          setRefreshing(false)
+          setError(`刷新店铺列表${run.status === 'cancelled' ? '已取消' : '失败'}：${run.error || '请在实时画面完成 Lotmi 登录或验证码后重试。'}（可在“实时画面”查看运行 ${runId}）`)
+          return
+        }
+        if (Date.now() > deadline) {
+          setRefreshing(false)
+          setError(`刷新店铺列表仍在等待。请在“实时画面”打开运行 ${runId}，完成登录或验证码。`)
+          return
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 1500))
+      }
+    }).catch((e) => { setRefreshing(false); setError(errorText(e)); setRefreshRunId(null) })
   }
-  return { cache, error, refreshing, refresh }
+  return { cache, error, refreshing, refreshRunId, refresh }
 }
 
 interface ColumnsState {
@@ -148,7 +141,7 @@ export function usePickEnv(infos: InputInfo[], values: Record<string, string>): 
   const sheets = useSheetFiles(wantsSheets)
   const worksheetInput = infos.find((i) => i.pick === 'worksheet')
   const book = worksheetInput ? bookOf(worksheetInput, infos, values) : ''
-  const sheet = worksheetInput ? (values[worksheetInput.name] ?? '') : ''
+  const sheet = worksheetInput ? valueOf(worksheetInput.name, infos, values) : ''
   const columns = useSheetColumns(book, sheet)
   return {
     shops,
@@ -189,11 +182,12 @@ function ShopSelect({ info, value, env, onChange }: { info: InputInfo; value: st
  *  only way to read them (there is no public API), so this shows the cache and offers a refresh button
  *  that starts a login+scan run and polls until a newer cache lands. */
 function SellerShopSelect({ info, value, env, onChange }: { info: InputInfo; value: string; env: PickEnv; onChange: (v: string) => void }) {
-  const { cache, error, refreshing, refresh } = env.sellerShops
+  const { cache, error, refreshing, refreshRunId, refresh } = env.sellerShops
   const shops = cache?.shops ?? []
+  const stale = value !== '' && !shops.includes(value)
   return (
     <div className="wf-row-card" style={{ gap: 8, alignItems: 'center' }}>
-      {error && <span className="bad-text">{error}</span>}
+      {error && <span className="bad-text">{error}{refreshRunId && <>（<a href={`#/live/${encodeURIComponent(refreshRunId)}`}>打开实时画面</a>）</>}</span>}
       <select
         className="field"
         value={value}
@@ -202,6 +196,7 @@ function SellerShopSelect({ info, value, env, onChange }: { info: InputInfo; val
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="">{shops.length === 0 ? '还没有店铺列表，先点"刷新店铺列表"' : '选择店铺…'}</option>
+        {stale && <option value={value}>已失效：{value}</option>}
         {shops.map((name) => (
           <option key={name} value={name}>
             {name}
@@ -213,6 +208,7 @@ function SellerShopSelect({ info, value, env, onChange }: { info: InputInfo; val
       </button>
       {cache?.current && !value && <span className="muted">上次运行选中的店铺：{cache.current}</span>}
       {refreshing && <span className="muted">正在登录 Seller 后台读取店铺，通常需要 20~60 秒。</span>}
+      {stale && <span className="bad-text">已保存的店铺不在最新列表中，请重新选择后保存工作流。</span>}
     </div>
   )
 }
@@ -304,13 +300,14 @@ function ColumnPick({ info, value, all, values, env, onChange }: { info: InputIn
   const sheet = worksheet ? sheetOf(worksheet, all, values) : ''
   const hint = COLUMN_HINTS[info.name] ?? null
   const byLetter = value !== '' && COLUMN_LETTER.test(value)
-  const [letterMode, setLetterMode] = useState(byLetter)
+  const [letterMode, setLetterMode] = useState(false)
   if (book === '' || sheet === '') return <span className="muted">先选择分表</span>
   if (!isRef(book) && !env.sheets.files.some((f) => f.file === book)) return <span className="muted">请先选择或上传表格</span>
   if (col.error) return <span className="bad-text">{col.error}</span>
   if (col.columns === null) return <span className="muted">读取列…</span>
   const noHeader = col.columns.length === 0
-  const showLetter = noHeader || letterMode
+  const showLetter = noHeader || letterMode || byLetter
+  const unmatched = value !== '' && !showLetter && !col.columns.some((c) => c.name === value)
   return (
     <div className="wf-col-pick">
       {!noHeader && (
@@ -327,7 +324,8 @@ function ColumnPick({ info, value, all, values, env, onChange }: { info: InputIn
             onChange(e.target.value)
           }}
         >
-          <option value="">{info.default !== null ? `默认：${info.default}` : '选择列…'}</option>
+          <option value="">选择列…</option>
+          {unmatched && <option value={value}>未找到：{value}</option>}
           {col.columns.map((c) => (
             <option key={c.name} value={c.name}>
               {c.name}（{c.filled} 行有值）{hint?.test(c.name) ? ' 推荐' : ''}
@@ -348,6 +346,7 @@ function ColumnPick({ info, value, all, values, env, onChange }: { info: InputIn
       )}
       {showLetter && value !== '' && !COLUMN_LETTER.test(value) && <span className="bad-text">列字母应为 1~2 个英文字母，如 A、G</span>}
       {noHeader && <span className="muted">这张分表没有识别到表头，请填列字母</span>}
+      {unmatched && <span className="bad-text">表格中没有“{value}”列，请手动选择</span>}
     </div>
   )
 }
@@ -557,7 +556,7 @@ export function PickControl({
     case 'columns':
       return <ColumnsPick info={info} value={value} all={all} values={values} env={env} onChange={onChange} />
     case 'column':
-      return <ColumnPick info={info} value={value} all={all} values={values} env={env} onChange={onChange} />
+      return <ColumnPick info={info} value={valueOf(info.name, all, values)} all={all} values={values} env={env} onChange={onChange} />
     case 'filters':
       return <FiltersPick info={info} value={value} all={all} values={values} env={env} onChange={onChange} />
     case 'rows':

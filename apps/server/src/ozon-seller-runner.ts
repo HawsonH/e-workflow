@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import type { BrowserContext, Page } from 'playwright'
 import { launchPersistentBrowserContext, recordingDir, resolveExtensionBrowser } from './browser'
 import { prepareTask } from './inputs'
-import { ledgerOriginalFor, recordLedger, writeSellerShops } from './ozon-seller-store'
+import { ledgerOriginalFor, readSellerShops, recordLedger, writeSellerShops } from './ozon-seller-store'
 import { planPrice } from './ozon-seller-calc'
 import { readReview, writeReview, waitOutAntibot, type ReviewState } from './ozon-runner'
 import type { RunFiles } from './output'
@@ -76,62 +76,51 @@ interface ListRow {
 /** Reads every `listRow` row currently in the DOM, matching columns by their `data-cell-name` header
  *  rather than a fixed index, since Ozon can reorder or hide columns per seller. */
 async function scanListPage(page: Page, rowSelector: string): Promise<ListRow[]> {
-  return page.evaluate((rowSelector) => {
-    const text = (el: Element | null | undefined) => el?.textContent?.trim() ?? null
-    const headerIndex = (name: string): number => {
-      const th = document.querySelector(`th[data-cell-name="${name}"]`)
-      if (!th) return -1
-      return Array.from(th.parentElement?.children ?? []).indexOf(th)
-    }
-    const statusCol = headerIndex('th-status')
-    const priceCol = headerIndex('th-sellerPrice')
-    const rows = Array.from(document.querySelectorAll(rowSelector))
-    return rows
-      .map((row): ListRow | null => {
-        const cells = Array.from(row.querySelectorAll('td, th'))
-        const link = row.querySelector('a[href*="/product/"]') as HTMLAnchorElement | null
-        const sku = link?.getAttribute('href')?.match(/-(\d+)\/?(?:\?.*)?$/)?.[1] ?? null
-        if (!sku) return null
-        const status = statusCol >= 0 ? text(cells[statusCol]) : null
-        const priceCell = priceCol >= 0 ? cells[priceCol] : null
-        const priceText = text(priceCell)
-        const label: ListRow['priceIndexLabel'] = priceText && /不利/.test(priceText)
-          ? '不利'
-          : priceText && /中等/.test(priceText)
-            ? '中等'
-            : priceText && /有利/.test(priceText)
-              ? '有利'
-              : priceText
-                ? '无数值'
-                : null
-        const manageLink = (priceCell?.querySelector('a') as HTMLAnchorElement | null) ?? link
-        return {
-          sku,
-          title: link?.textContent?.trim() || null,
-          url: link ? new URL(link.getAttribute('href') ?? '', document.baseURI).href : null,
-          status,
-          priceIndexLabel: label,
-          priceManageUrl: manageLink ? new URL(manageLink.getAttribute('href') ?? '', document.baseURI).href : null,
-        }
-      })
-      .filter((r): r is ListRow => r !== null)
-  }, rowSelector)
+  // Do not inject a callback into the seller page. On this Windows/tsx setup callback serialization
+  // can be rewritten before Playwright sends it, breaking the remote page with `__name`/syntax errors.
+  // Locator reads keep all extraction in Playwright's protocol instead.
+  const statusHeader = page.locator('th[data-cell-name="th-status"]').first()
+  const priceHeader = page.locator('th[data-cell-name="th-sellerPrice"]').first()
+  // A missing header also has zero preceding siblings. Keep that absence explicit, so a
+  // changed table can never make the first column look like status or price index.
+  const statusCol = (await statusHeader.count()) > 0 ? await statusHeader.locator('xpath=preceding-sibling::*').count() : -1
+  const priceCol = (await priceHeader.count()) > 0 ? await priceHeader.locator('xpath=preceding-sibling::*').count() : -1
+
+  const rows = page.locator(rowSelector)
+  const out: ListRow[] = []
+  for (let i = 0, n = await rows.count(); i < n; i++) {
+    const row = rows.nth(i)
+    const link = row.locator('a[href*="/product/"]').first()
+    const href = await link.getAttribute('href').catch(() => null)
+    if (!href) continue
+    const sku = /-(\d+)\/?(?:\?.*)?$/.exec(href)?.[1]
+    if (!sku) continue
+    const cells = row.locator('td, th')
+    const status = statusCol >= 0 ? (await cells.nth(statusCol).textContent().catch(() => null))?.trim() ?? null : null
+    const priceCell = priceCol >= 0 ? cells.nth(priceCol) : null
+    const priceText = priceCell ? (await priceCell.textContent().catch(() => null))?.trim() ?? null : null
+    const priceIndexLabel: ListRow['priceIndexLabel'] = priceText && /不利/.test(priceText) ? '不利' : priceText && /中等/.test(priceText) ? '中等' : priceText && /有利/.test(priceText) ? '有利' : priceText ? '无数值' : null
+    const priceHref = priceCell ? await priceCell.locator('a').first().getAttribute('href').catch(() => null) : null
+    out.push({
+      sku,
+      title: (await link.textContent().catch(() => null))?.trim() ?? null,
+      url: new URL(href, page.url()).href,
+      status,
+      priceIndexLabel,
+      priceManageUrl: new URL(priceHref ?? href, page.url()).href,
+    })
+  }
+  return out
 }
 
 /** The shop names currently offered by the seller-switcher widget, and which one is selected now. */
 async function readShopSwitcher(page: Page, itemSelector: string, nameSelector: string): Promise<{ shops: string[]; current: string | null }> {
-  return page.evaluate(
-    (args) => {
-      const [itemSelector, nameSelector] = args
-      const current = document.querySelector(nameSelector)?.textContent?.trim() || null
-      const items = Array.from(document.querySelectorAll(itemSelector))
-        .map((el) => el.textContent?.trim() ?? '')
-        .filter(Boolean)
-      const shops = [...new Set(current ? [current, ...items] : items)]
-      return { shops, current }
-    },
-    [itemSelector, nameSelector] as const,
-  )
+  // Keep shop discovery out of page.evaluate too. This runs before scanning and must be
+  // dependable enough to act as the safety boundary for a selected shop.
+  const current = (await page.locator(nameSelector).first().textContent().catch(() => null))?.trim() || null
+  const values = await page.locator(itemSelector).allTextContents().catch(() => [])
+  const shops = [...new Set([...(current ? [current] : []), ...values.map((v) => v.trim()).filter(Boolean)])]
+  return { shops, current }
 }
 
 /** `page.goto` resolves at `domcontentloaded`, which is often before a SPA's own client-side redirect to
@@ -189,8 +178,14 @@ export async function switchShop(page: Page, shop: string, selectors: OzonSeller
     const t = (await items.nth(i).textContent().catch(() => null))?.trim()
     if (t === shop) {
       await items.nth(i).click().catch(() => undefined)
-      await abortableSleep(800, signal)
-      return
+      // The menu click starts a SPA reload. Do not trust the click alone: a stale menu, a failed request,
+      // or an unchanged page must never let the caller scan/price the previously selected shop.
+      for (let attempt = 0; attempt < 12; attempt++) {
+        await abortableSleep(500, signal)
+        const selected = await readShopSwitcherSettled(page, selectors.shopItem, selectors.shopName, signal)
+        if (selected.current === shop) return
+      }
+      throw new Error(`无法确认已切换到指定店铺 "${shop}"`)
     }
   }
   throw new Error(`没有在卖家切换菜单里找到店铺 "${shop}"`)
@@ -200,21 +195,23 @@ export async function switchShop(page: Page, shop: string, selectors: OzonSeller
  *  read from the first ancestor block that also holds a ₽-looking number, since Ozon nests the label and
  *  the value in separate sibling nodes rather than one element. */
 async function readLabelledPrice(page: Page, label: string): Promise<string | null> {
-  return page.evaluate((label) => {
-    const nodes = Array.from(document.querySelectorAll('div, span, dt, dd, p'))
-    const labelNode = nodes.find((el) => (el.textContent ?? '').trim().startsWith(label) && el.children.length === 0)
-    if (!labelNode) return null
-    let block: Element | null = labelNode
-    for (let i = 0; i < 4 && block; i++) {
-      const text = block.textContent ?? ''
-      if (/\d/.test(text) && text.length < 400) {
-        const m = /[\d\s\u00a0\u202f,.]+\s*(?:₽|руб)/i.exec(text) ?? /(?:₽|руб)\s*[\d\s\u00a0\u202f,.]+/i.exec(text)
-        if (m) return m[0]
-      }
-      block = block.parentElement
+  // Do not inject a callback into a real Lotmi page: this Windows/tsx runtime can rewrite
+  // serialized callbacks. Extract text through locator protocol calls and parse it locally.
+  const nodes = page.locator('div, span, dt, dd, p').filter({ hasText: label })
+  const directMoney = /[\d\s\u00a0\u202f,.]+\s*(?:₽|руб)/i
+  const invertedMoney = /(?:₽|руб)\s*[\d\s\u00a0\u202f,.]+/i
+  for (let i = 0, count = await nodes.count(); i < count; i++) {
+    const node = nodes.nth(i)
+    const text = (await node.textContent().catch(() => null))?.trim() ?? ''
+    if (!text.startsWith(label)) continue
+    const blocks = node.locator('xpath=ancestor-or-self::*[position() <= 4]')
+    for (const blockText of await blocks.allTextContents().catch(() => [])) {
+      if (!/\d/.test(blockText) || blockText.length >= 400) continue
+      const found = directMoney.exec(blockText) ?? invertedMoney.exec(blockText)
+      if (found) return found[0]
     }
-    return null
-  }, label)
+  }
+  return null
 }
 
 /** The two writable price inputs on the price-management page (最高价格/促销活动限制), found by the
@@ -316,6 +313,16 @@ export async function runOzonSellerTask(task: Task, opts: OzonSellerRunOptions):
   const progress = (items: number, errors: number) => opts.onEvent?.({ type: 'progress', items, pages: 1, errors })
   const stats = { items: files.readItems().length, errors: 0 }
 
+  if (specResolved.mode === 'reprice' && specResolved.shop.trim()) {
+    const cache = readSellerShops(paths)
+    if (!cache?.shops.includes(specResolved.shop)) {
+      const message = `所选店铺 "${specResolved.shop}" 不在已刷新店铺列表中，请先刷新店铺列表并重新选择`
+      log('error', message)
+      files.finalizeCsv()
+      return { status: 'failed', items: 0, pages: 0, errors: 1, error: message }
+    }
+  }
+
   if (!Number.isFinite(rate) || rate <= 0) {
     const message = `汇率 "${specResolved.rate}" 不是有效数字`
     log('error', message)
@@ -389,6 +396,10 @@ export async function runOzonSellerTask(task: Task, opts: OzonSellerRunOptions):
     }
     const afterSwitch = await readShopSwitcherSettled(page, specResolved.selectors.shopItem, specResolved.selectors.shopName, signal)
     shopName = afterSwitch.current ?? switcher.current
+    if (specResolved.shop && shopName !== specResolved.shop) {
+      await saveFailureEvidence(files, page, 'shop-switch-not-confirmed')
+      throw new Error(`无法确认已切换到指定店铺 "${specResolved.shop}"`)
+    }
     if (!shopName) {
       await saveFailureEvidence(files, page, 'shop-name-not-found')
       throw new Error(`没有读到店铺名称（选择器 "${specResolved.selectors.shopName}"）`)

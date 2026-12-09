@@ -131,7 +131,7 @@ export const SHEET_TEMPLATE = `name: 表格取词
 # 读取 sheets 文件夹里的 .xlsx，不打开浏览器。
 # 输出一条结果：terms（用分隔符连起来的词）、count（词数）、rows（命中的行数）。
 inputs:
-  book: { label: 表格文件, default: demo-terms.xlsx, pick: workbook }
+  book: { label: 表格文件, pick: workbook }
   tab: { label: 分表, pick: worksheet, of: book }
 
 sheet:

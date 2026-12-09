@@ -198,6 +198,11 @@ describe('setParamDefault', () => {
     const next = setParamDefault(specs(), 'book', 'y.xlsx')
     expect(next.rows.default).toBe('all')
   })
+
+  it('retains column defaults to match against the next worksheet', () => {
+    const s = { ...specs(), nameCol: { pick: 'column' as const, of: 'tab', default: '产品名称' } }
+    expect(setParamDefault(s, 'book', 'y.xlsx').nameCol.default).toBe('产品名称')
+  })
 })
 
 describe('withInput', () => {

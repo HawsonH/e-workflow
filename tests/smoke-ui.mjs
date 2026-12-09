@@ -15,6 +15,49 @@ const browser = await chromium.launch({
 })
 const problems = []
 const cleanup = []
+
+// Demo entries are test fixtures only: create them through the API and remove them afterward.
+const demoTasks = {
+  'demo-list.yaml': `name: demo-list
+site: fixture
+start: http://127.0.0.1:8799/list
+limits: { delay: [100, 300], detailConcurrency: 2 }
+collect:
+  list: li.item
+  key: title
+  fields:
+    title: h2
+    url: { selector: "h2 a", attr: href, absolute: true }
+  next: a.next
+  maxPages: 5
+  detail:
+    waitFor: .title
+    fields:
+      price: { selector: .price, regex: '[0-9]+' }
+      stock: .stock
+      tags: { selector: ".tags i", multiple: true }
+`,
+  'demo-form.yaml': 'name: demo-form\nsite: fixture\ninputs:\n  text: { default: hello, label: 填入输入框的文字 }\nstart: http://127.0.0.1:8799/form\nsteps:\n  - fill: { selector: "#q", value: "${input.text}" }\n  - click: "#go"\n  - waitFor: "#later"\n  - click: "#later"\n  - screenshot: after-click\ncollect:\n  list: "#out"\n  fields:\n    out: { attr: text }\n',
+  'demo-login.yaml': 'name: demo-login\nsite: fixture\nprofile: demo\nstart: http://127.0.0.1:8799/private\ncollect:\n  list: body\n  fields:\n    text: { selector: "#secret", default: "NOT LOGGED IN" }\n',
+  'demo-terms.yaml': 'name: demo-terms\ninputs:\n  book: { label: 表格文件, default: demo-terms.xlsx, pick: workbook }\n  tab: { label: 分表, default: 词表, pick: worksheet, of: book }\nsheet:\n  file: "${input.book}"\n  sheet: "${input.tab}"\n  columns: [核心俄语热搜词, 长尾俄语搜索词]\n  where:\n    优先级: S\n    风险级: [中, 低]\n  separator: "；"\n',
+}
+const demoWorkflow = { name: 'demo-flow', inputs: {}, nodes: [
+  { id: 'list', task: 'demo-list.yaml', join: 'all', inputs: {}, x: 40, y: 110 },
+  { id: 'form', task: 'demo-form.yaml', join: 'all', inputs: { text: '{{list.first.title}}' }, x: 340, y: 40 },
+  { id: 'fallback', task: 'demo-login.yaml', join: 'all', inputs: {}, x: 340, y: 190 },
+], edges: [{ from: 'list', to: 'form', when: 'success' }, { from: 'list', to: 'fallback', when: 'failure' }] }
+for (const [file, content] of Object.entries(demoTasks)) {
+  const r = await fetch(`${base}/api/tasks/${encodeURIComponent(file)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content }) })
+  if (!r.ok) throw new Error(`cannot create smoke task ${file}: ${r.status}`)
+}
+{
+  const r = await fetch(`${base}/api/workflows/demo-flow.json`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workflow: demoWorkflow }) })
+  if (!r.ok) throw new Error(`cannot create smoke workflow: ${r.status}`)
+}
+cleanup.push(async () => {
+  await fetch(`${base}/api/workflows/demo-flow.json`, { method: 'DELETE' })
+  await Promise.all(Object.keys(demoTasks).map((file) => fetch(`${base}/api/tasks/${encodeURIComponent(file)}`, { method: 'DELETE' })))
+})
 // A step that throws must not leave the browser, schedules and test workflows behind.
 process.on('uncaughtException', async (e) => {
   console.log(`FAIL  script stopped: ${String(e.message).split('\n')[0]}`)
@@ -989,6 +1032,13 @@ if (process.env.SMOKE_ERP_SAVE === '1') {
     await review.waitFor()
     await review.locator('tr.rv-row').first().waitFor({ timeout: 8000 })
     check((await review.locator('tr.rv-row').count()) === 6, 'clicking the yellow node opens its candidates in a pop-up')
+    await review.getByRole('button', { name: '关闭' }).click()
+    await page.goto(`${base}/#/pending`)
+    const pendingCard = page.locator('.pending-card', { hasText: wf.workflow_name }).filter({ hasText: '待复核' })
+    await pendingCard.waitFor({ timeout: 10000 })
+    await pendingCard.click()
+    check(page.url().includes('#/pending'), 'pending review opens without navigating to run history')
+    await review.locator('tr.rv-row').first().waitFor({ timeout: 8000 })
     const picked = async () => Number(await review.locator('.review-foot b').innerText())
     await review.getByLabel('全选当前列表').check()
     check((await picked()) === 6, 'the header box selects every candidate')
@@ -1012,6 +1062,8 @@ if (process.env.SMOKE_ERP_SAVE === '1') {
       `the rest was approved (${await decisions()})`,
     )
     await review.getByRole('button', { name: '关闭' }).click()
+    await pendingCard.waitFor({ state: 'detached', timeout: 10000 })
+    await page.goto(`${base}/#/workflows/${file}`)
     await node('slow').locator('.wf-node.needs-review').waitFor({ state: 'detached', timeout: 10000 })
     check(true, 'the node is no longer yellow once everything is decided')
 

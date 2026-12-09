@@ -6,7 +6,7 @@ import { RunFiles } from '../apps/server/src/output'
 import { createPaths, ensureDirs, type Paths } from '../apps/server/src/paths'
 import { readReview, submitReview, type ReviewState } from '../apps/server/src/ozon-runner'
 import { isOzonSellerLoginUrl, runOzonSellerTask } from '../apps/server/src/ozon-seller-runner'
-import { readSellerShops } from '../apps/server/src/ozon-seller-store'
+import { readSellerShops, writeSellerShops } from '../apps/server/src/ozon-seller-store'
 import { parseTask, type Task } from '../apps/server/src/schema'
 import { startFixture, type Fixture } from './fixture-server'
 
@@ -107,7 +107,7 @@ describe('ozon seller: login and antibot walls', () => {
   mode: shops
 `)
     const result = await resultPromise
-    expect(result.status).toBe('succeeded')
+    expect(result.status, result.error).toBe('succeeded')
     expect(logs.some((l) => l.includes('验证码'))).toBe(true)
   }, 60_000)
 })
@@ -138,6 +138,35 @@ describe('ozon seller: shop reading', () => {
     expect(fixture.ozonSeller.currentShop).toBe('Hiiot 15')
     expect(readSellerShops(paths)?.current).toBe('Hiiot 15')
   }, 60_000)
+
+  it('refuses repricing before opening a browser when its selected shop is absent from the refreshed cache', async () => {
+    fixture.ozonSeller.reset()
+    writeSellerShops(paths, ['Hiiot 16'], 'Hiiot 16')
+    const { resultPromise, files } = startSeller(`
+  shop: "Hiiot 15"
+  approval: 自动确认
+`)
+    const result = await resultPromise
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('不在已刷新店铺列表')
+    expect(files.readItems()).toHaveLength(0)
+    expect(fixture.ozonSeller.saves).toHaveLength(0)
+  }, 60_000)
+
+  it('stops before scanning when the selected cached shop is absent from the backend switcher', async () => {
+    fixture.ozonSeller.reset()
+    writeSellerShops(paths, ['not-a-shop'], 'not-a-shop')
+    const { resultPromise, files } = startSeller(`
+  shop: "not-a-shop"
+  approval: 自动确认
+`)
+    const result = await resultPromise
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('没有在卖家切换菜单里找到店铺')
+    expect(files.readItems()).toHaveLength(0)
+    expect(fixture.ozonSeller.saves).toHaveLength(0)
+    writeSellerShops(paths, ['Hiiot 16', 'Hiiot 15'], 'Hiiot 16')
+  }, 60_000)
 })
 
 describe('ozon seller: filtering and pricing', () => {
@@ -148,7 +177,7 @@ describe('ozon seller: filtering and pricing', () => {
   maxItems: "10"
 `)
     const result = await resultPromise
-    expect(result.status).toBe('succeeded')
+    expect(result.status, result.error).toBe('succeeded')
     const items = files.readItems()
     const skus = items.map((i) => i.sku).sort()
     // 7001 is 有利 (ignored), 7005 is not for sale (ignored); 7002/7003/7004 are 不利/无数值.

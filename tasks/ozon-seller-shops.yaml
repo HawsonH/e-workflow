@@ -6,7 +6,6 @@ ozonSeller:
   profile: ozon-seller-16
   baseUrl: https://seller.lotmi-market.com
   headless: false
-  proxy: http://127.0.0.1:7897
 
 limits:
   timeout: 60000

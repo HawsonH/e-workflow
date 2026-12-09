@@ -29,7 +29,7 @@ export function LoginDialog({
   const [headed, setHeaded] = useState(() => recall(LOGIN_HEADED_KEY) !== '0')
   const [busy, setBusy] = useState(false)
   const okUrl = /^https?:\/\/[^\s/]+/i.test(url)
-  const okProfile = profile === '' || NAME_OK.test(profile)
+  const okProfile = NAME_OK.test(profile)
   const submit = async () => {
     setBusy(true)
     try {
@@ -62,7 +62,7 @@ export function LoginDialog({
         <input className="field" autoFocus value={url} onChange={(e) => setUrl(e.target.value)} />
       </label>
       <label>
-        登录态名称（任务里用 profile 引用；留空则不预载）
+        登录态名称（自动保存并覆盖同名配置，任务里用 profile 引用）
         <input className="field" list="profiles" value={profile} onChange={(e) => setProfile(e.target.value)} />
         <datalist id="profiles">
           {profiles.map((p) => (
@@ -76,8 +76,8 @@ export function LoginDialog({
       </label>
       <span className="muted">
         {headed
-          ? '会在这台电脑上弹出一个浏览器窗口，实时画面里也能看到同一个页面。在任一处完成登录后，点击实时画面里的“保存登录态”。'
-          : '页面只在“实时画面”里打开，在画面中完成登录后点击“保存登录态”。'}
+          ? '会在这台电脑上弹出浏览器窗口，实时画面里也能看到同一个页面。登录状态会自动保存。'
+          : '页面只在“实时画面”里打开，登录状态会自动保存。'}
       </span>
     </Dialog>
   )
