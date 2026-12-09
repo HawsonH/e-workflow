@@ -1,10 +1,11 @@
-import { AppWindow, ArrowLeft, ArrowRight, CircleCheck, Globe, Info, RefreshCw, Send, TriangleAlert, X } from 'lucide-react'
+import { AppWindow, ArrowLeft, ArrowRight, CircleCheck, Globe, Info, KeyRound, RefreshCw, Send, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, fmtTime, isActive, liveUrl, type SessionInfo } from '../api'
+import { api, fmtTime, isActive, liveUrl, type Profile, type SessionInfo } from '../api'
 import type { Shared } from '../App'
 import { LAST_LIVE_KEY, recall, remember } from '../memory'
-import { errorText } from '../ui'
+import { Dialog, errorText } from '../ui'
 import { useEvents } from '../useEvents'
+import { checkFailure, ERP_PROFILE, looksLikeLogin, noticeFor, type Saved, suggestedName } from './loginStatus'
 
 interface Target {
   id: string
@@ -12,9 +13,16 @@ interface Target {
   kind: 'session' | 'run'
 }
 
+/** Keeps the result of an explicit save visible while this console page remains open. */
+const savedStore = new Map<string, Saved>()
+
 export function Live({ runs, arg, go, toast }: Shared) {
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
+  const [page, setPage] = useState({ id: '', url: '' })
+  const [loginSeen, setLoginSeen] = useState<string | null>(null)
+  const [, redraw] = useState(0)
 
   const reloadSessions = useCallback(() => {
     api
@@ -36,11 +44,30 @@ export function Live({ runs, arg, go, toast }: Shared) {
   const current = targets.find((t) => t.id === arg) ?? null
   const session = current?.kind === 'session' ? sessions.find((s) => s.id === current.id) : undefined
   const persistent1688 = session?.profile === 'ali1688' && session.url === 'https://s.1688.com'
-  const notice = session?.saveError
-    ? { tone: 'warn', text: `自动保存失败：${session.saveError}。请完成登录或检查配置后重试。` }
-    : session?.savedAt
-      ? { tone: 'ok', text: `登录态已自动保存为 ${session.profile}（${fmtTime(session.savedAt)}），后续变化会自动覆盖。` }
-      : { tone: 'info', text: session?.profile ? `登录态将自动保存为 ${session.profile}，并覆盖同名配置。` : '此会话未指定登录态名称，无法自动保存。' }
+  const pageUrl = page.id === current?.id ? page.url : ''
+  const saved = current ? (savedStore.get(current.id) ?? null) : null
+  const leftLogin = current !== null && loginSeen === current.id && pageUrl !== '' && !looksLikeLogin(pageUrl)
+  const notice = noticeFor(saved, leftLogin)
+
+  const record = (s: Saved) => {
+    savedStore.set(s.id, s)
+    redraw((n) => n + 1)
+  }
+  const onSaved = (id: string, name: string) => {
+    const base: Saved = { id, name, at: Date.now(), check: name === ERP_PROFILE ? { kind: 'checking' } : { kind: 'none' } }
+    record(base)
+    reloadSessions()
+    toast(`已保存为 ${name}`)
+    if (name !== ERP_PROFILE) return
+    api.erpShops().then(
+      (shops) => record({ ...base, check: { kind: 'ok', shops: shops.length } }),
+      (e) => {
+        const text = checkFailure(e)
+        record({ ...base, check: { kind: 'bad', text } })
+        toast(text, true)
+      },
+    )
+  }
 
   // Coming back with nothing chosen reopens the page that was watched last, if it is still there.
   // A session or run is short-lived, so one that has ended is just not selected.
@@ -107,6 +134,9 @@ export function Live({ runs, arg, go, toast }: Shared) {
         )}
         {current?.kind === 'session' && (
           <>
+            {!persistent1688 && <button className={`btn${saved ? '' : ' primary'}`} onClick={() => setSaveOpen(true)} title="把当前登录状态保存下来供任务使用">
+              <KeyRound size={15} /> 保存登录态
+            </button>}
             <button className="btn icon danger" onClick={() => void close(current.id)} title="关闭会话" aria-label="关闭会话">
               <X size={15} />
             </button>
@@ -125,7 +155,10 @@ export function Live({ runs, arg, go, toast }: Shared) {
             key={current.id}
             target={current}
             onEnded={reloadSessions}
-            onMeta={() => undefined}
+            onMeta={(url) => {
+              setPage({ id: current.id, url })
+              if (looksLikeLogin(url)) setLoginSeen(current.id)
+            }}
           />
         ) : (
           <div className="empty">
@@ -143,7 +176,50 @@ export function Live({ runs, arg, go, toast }: Shared) {
           </div>
         )}
       </div>
+      {saveOpen && current && (
+        <SaveDialog
+          id={current.id}
+          initialName={session?.profile || suggestedName(pageUrl)}
+          pageUrl={pageUrl}
+          onClose={() => setSaveOpen(false)}
+          onSaved={(name) => onSaved(current.id, name)}
+          toast={toast}
+        />
+      )}
     </>
+  )
+}
+
+function SaveDialog({ id, initialName, pageUrl, onClose, onSaved, toast }: {
+  id: string
+  initialName: string
+  pageUrl: string
+  onClose: () => void
+  onSaved: (name: string) => void
+  toast: Shared['toast']
+}) {
+  const [name, setName] = useState(initialName)
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  useEffect(() => { api.profiles().then(setProfiles).catch(() => undefined) }, [])
+  const existing = profiles.find((p) => p.name === name)
+  const ok = /^[\w\u4e00-\u9fa5][\w.\u4e00-\u9fa5-]{0,79}$/.test(name)
+  const submit = async () => {
+    try {
+      await api.saveSession(id, name)
+      onSaved(name)
+      onClose()
+    } catch (e) {
+      toast(errorText(e), true)
+    }
+  }
+  return (
+    <Dialog title="保存登录态" onClose={onClose} actions={<><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!ok} onClick={() => void submit()}>保存</button></>}>
+      <label>名称<input className="field" list="saved-profiles" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && void submit()} />
+        <datalist id="saved-profiles">{profiles.map((p) => <option key={p.name} value={p.name} />)}</datalist>
+      </label>
+      {looksLikeLogin(pageUrl) && <span className="bad-text">当前仍是登录页，请在登录成功、进入后台后再保存。</span>}
+      <span className={existing ? 'warn-text' : 'muted'}>{existing ? `已有同名登录态（${fmtTime(existing.savedAt)} 保存），保存后会覆盖它。` : '会保存 Cookie 和 LocalStorage，供任务与工作流复用。'}</span>
+    </Dialog>
   )
 }
 
