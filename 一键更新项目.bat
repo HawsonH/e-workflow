@@ -37,19 +37,26 @@ function Repair-BackupConflicts {
     & git checkout --theirs -- $relative 2>$null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "无法保存本地版本：$relative；备份仍在 Git stash 中。" }
     Copy-Item -LiteralPath $source -Destination $saved
-    if ($relative -match '^workflows/([^/]+)\.json$') {
-      try {
-        $raw = [IO.File]::ReadAllText($saved, [Text.Encoding]::UTF8)
-        $null = $raw | ConvertFrom-Json -ErrorAction Stop
-        $copy = Join-Path $Target "workflows/$($Matches[1]).local-$stamp.json"
-        if (Test-Path -LiteralPath $copy) { throw '本地副本已存在' }
-        Copy-Item -LiteralPath $saved -Destination $copy
-        Write-Host "已保留本地工作流副本：$copy" -ForegroundColor Yellow
-      } catch { Write-Host "本地文件已备份：$saved" -ForegroundColor Yellow }
-    }
     & git restore --source=HEAD --staged --worktree -- $relative
     if ($LASTEXITCODE -ne 0) { throw "无法恢复新版文件：$relative；本地版本已备份到 $saved。" }
     Write-Host "已恢复新版文件，本地版本备份：$saved" -ForegroundColor Yellow
+  }
+}
+function Archive-OldWorkflowCopies {
+  $workflowDir = Join-Path $Target 'workflows'
+  if (-not (Test-Path -LiteralPath $workflowDir -PathType Container)) { return }
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+  $backup = Join-Path $Target ".updater-backups/old-workflow-copies-$stamp"
+  foreach ($file in Get-ChildItem -LiteralPath $workflowDir -File -Filter '*.json') {
+    if ($file.Name -notmatch '^.+\.local-\d{8}-\d{6}-\d{3}\.json$') { continue }
+    $relative = 'workflows/' + $file.Name
+    & git ls-files --error-unmatch -- $relative *> $null
+    if ($LASTEXITCODE -eq 0) { Write-Host "跳过受版本管理的文件：$relative" -ForegroundColor Yellow; continue }
+    New-Item -ItemType Directory -Force -Path $backup | Out-Null
+    $destination = Join-Path $backup $file.Name
+    if (Test-Path -LiteralPath $destination) { throw "备份文件已存在：$destination" }
+    Move-Item -LiteralPath $file.FullName -Destination $destination
+    Write-Host "已移出旧工作流副本，备份在：$destination" -ForegroundColor Yellow
   }
 }
 function Select-Network([string]$repository, [string]$requestedProxy) {
@@ -152,6 +159,7 @@ try {
         }
         Write-Host '本地改动已恢复，备份也继续保留。' -ForegroundColor Green
       }
+      Archive-OldWorkflowCopies
     } finally { Pop-Location }
   }
   Push-Location -LiteralPath $Target
