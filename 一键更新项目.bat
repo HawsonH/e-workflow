@@ -50,8 +50,9 @@ function Archive-OldWorkflowCopies {
   foreach ($file in Get-ChildItem -LiteralPath $workflowDir -File -Filter '*.json') {
     if ($file.Name -notmatch '^.+\.local-\d{8}-\d{6}-\d{3}\.json$') { continue }
     $relative = 'workflows/' + $file.Name
-    & git ls-files --error-unmatch -- $relative *> $null
-    if ($LASTEXITCODE -eq 0) { Write-Host "跳过受版本管理的文件：$relative" -ForegroundColor Yellow; continue }
+    $tracked = @(& git ls-files -- ":(literal)$relative")
+    if ($LASTEXITCODE -ne 0) { throw "无法检查文件状态：$relative" }
+    if ($tracked.Count -gt 0) { Write-Host "跳过受版本管理的文件：$relative" -ForegroundColor Yellow; continue }
     New-Item -ItemType Directory -Force -Path $backup | Out-Null
     $destination = Join-Path $backup $file.Name
     if (Test-Path -LiteralPath $destination) { throw "备份文件已存在：$destination" }
