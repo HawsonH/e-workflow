@@ -944,8 +944,12 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
       review.status = 'done'
       writeReview(files, review)
     }
-    if (imageRows && stats.items === 0) {
-      failure = '没有可上架的商品：没有复核通过且收藏成功的候选商品'
+    if (specResolved.review && stats.items === 0) {
+      failure = review.candidates.length === 0
+        ? '没有符合筛选条件的候选商品，未进入人工复核；请检查关键词、上架天数、销量条件及插件数据'
+        : review.candidates.every((c) => c.decision !== 'approved')
+          ? '没有复核通过的商品，未执行收藏和上架'
+          : '复核通过的商品未能成功收藏，未执行上架；请查看选品节点日志和插件状态'
       log('warn', failure)
       stats.errors++
     }

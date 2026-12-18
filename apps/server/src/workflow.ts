@@ -180,7 +180,7 @@ export class WorkflowLibrary {
   list(): WorkflowInfo[] {
     if (!existsSync(this.paths.workflows)) return []
     return readdirSync(this.paths.workflows)
-      .filter((f) => WORKFLOW_FILE.test(f))
+      .filter((f) => WORKFLOW_FILE.test(f) && !/\.local-(?:backup|\d{8}-\d{6}-\d{3})\.json$/i.test(f))
       .sort()
       .map((file) => {
         const full = join(this.paths.workflows, file)

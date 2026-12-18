@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp, type App } from '../apps/server/src/server'
 import { decide, edgeFires, failureMessage, overallStatus, toView, type NodeState, type NodeStatus } from '../apps/server/src/workflow-runner'
-import { parseWorkflow, type Workflow } from '../apps/server/src/workflow'
+import { parseWorkflow, WorkflowLibrary, type Workflow } from '../apps/server/src/workflow'
+import { createPaths, ensureDirs } from '../apps/server/src/paths'
 import { startFixture, type Fixture } from './fixture-server'
 import { buildXlsx } from './xlsx-fixture'
 
@@ -21,6 +22,15 @@ function parsed(input: unknown): Workflow {
 }
 
 describe('workflow definition', () => {
+  it('hides updater backup copies while retaining normal workflows', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'workflow-backups-'))
+    try {
+      const paths = createPaths(dir); ensureDirs(paths)
+      const value = JSON.stringify(wf(['a'], []))
+      for (const name of ['main.json', 'custom.json', 'maozi-flow.local-backup.json', 'maozi-flow.local-20261218-155327-110.json']) writeFileSync(join(paths.workflows, name), value)
+      expect(new WorkflowLibrary(paths).list().map((w) => w.file)).toEqual(['custom.json', 'main.json'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
   it('applies defaults to edges, join and position', () => {
     const w = parsed(wf(['a', 'b'], [['a', 'b']]))
     expect(w.edges[0].when).toBe('success')

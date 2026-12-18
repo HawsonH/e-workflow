@@ -111,8 +111,23 @@ describe('ozon selection', () => {
     submitReview(files, { [review.candidates[0].key]: 'approved' })
     const result = await resultPromise
     expect(result.items).toBe(0)
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('未能成功收藏')
     expect(files.readItems()).toHaveLength(0)
     expect(logs.some((line) => line.includes('收藏失败') && line.includes('9921'))).toBe(true)
+  }, 90000)
+  it('explains why no review appears when no product meets the rules', async () => {
+    const { resultPromise, files } = startOzon(`
+  terms: "9922:5:+10%:0"
+  review: true
+  favorite: true
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`)
+    const result = await resultPromise
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('没有符合筛选条件的候选商品')
+    expect(readReview(files)?.candidates).toHaveLength(0)
   }, 90000)
   it('searches each image, enforces per-image approval limits, and deduplicates approved SKUs', async () => {
     const sourceDir = join(paths.runs, 'image-source')

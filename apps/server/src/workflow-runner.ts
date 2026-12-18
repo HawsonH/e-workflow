@@ -441,6 +441,7 @@ export class WorkflowEngine {
         if (d === 'skip') {
           changed = true
           st.status = 'skipped'
+          st.error = '上游节点未满足执行条件，该节点未执行'
           st.finished_at = new Date().toISOString()
         } else if (this.startNode(live, st)) changed = true
       }
@@ -464,6 +465,7 @@ export class WorkflowEngine {
       const inputs = resolveBindings(def.inputs, { params: live.params, upstream: this.upstreamFor(live) })
       if (this.skuOwner === live.id && task.steps.some((s) => s.action === 'erpList') && Object.hasOwn(inputs, 'sku') && !inputs.sku.trim()) {
         st.status = 'skipped'
+        st.error = '没有可上架的 SKU：候选未通过复核、收藏失败或已被 SKU 数据库排除'
         st.finished_at = new Date().toISOString()
         return true
       }
