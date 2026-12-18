@@ -17,8 +17,6 @@ ozon:
   # 项目内置插件：克隆/更新项目后无需修改本机绝对路径。
   extension: "extensions/maozi-plugin-3.5.1"
   profile: ozon-edge
-  # 工作台专用俄罗斯出口；不修改系统或 Codex 的代理设置。
-  proxy: http://127.0.0.1:17897
   erpLogin: maozierp
   rules:
     newBadge: true

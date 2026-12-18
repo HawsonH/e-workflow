@@ -9,6 +9,5 @@ lotmiOrders:
   baseUrl: https://seller.lotmi-market.com
   profile: ozon-seller-16
   headless: false
-  imageProxy: http://127.0.0.1:17897
 limits:
   timeout: 60000
