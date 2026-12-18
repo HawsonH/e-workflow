@@ -160,6 +160,17 @@ try {
         }
         Write-Host '本地改动已恢复，备份也继续保留。' -ForegroundColor Green
       }
+      # The currently running script was loaded before the pull. Use the newly fetched
+      # cleanup function in this same run, so updater fixes take effect immediately.
+      $newUpdater = Join-Path $Target '一键更新项目.bat'
+      if (Test-Path -LiteralPath $newUpdater -PathType Leaf) {
+        $newSource = [IO.File]::ReadAllText($newUpdater, [Text.Encoding]::UTF8)
+        $first = $newSource.IndexOf('function Archive-OldWorkflowCopies {')
+        $last = if ($first -ge 0) { $newSource.IndexOf('function Select-Network(', $first) } else { -1 }
+        if ($first -ge 0 -and $last -gt $first) {
+          . ([scriptblock]::Create($newSource.Substring($first, $last - $first)))
+        }
+      }
       Archive-OldWorkflowCopies
     } finally { Pop-Location }
   }
