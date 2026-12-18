@@ -1,2 +1,2 @@
 *.bat text eol=crlf
-一键更新项目.bat -text
+一键更新项目.bat -text whitespace=cr-at-eol

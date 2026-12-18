@@ -13,4 +13,5 @@ smoke-shots/
 *.log
 .vite-temp/
 .tmp/
+.updater-backups/
 webspider-*.zip
