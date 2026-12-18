@@ -106,6 +106,8 @@ export async function runAli1688ImageTask(task: Task, opts: Ali1688ImageRunOptio
       page.locator('[class*="search-by-pic" i], [class*="img-search" i], input[type="file"]').first().click({ trial: false }).catch(() => undefined),
     ])
     await chooser.setFiles(scratchFile)
+      const searchButton = page.getByText('搜索图片', { exact: true }).first()
+      await searchButton.waitFor({ state: 'visible', timeout: Math.min(specResolved.timeoutMs, 5000) }).then(() => searchButton.click()).catch(() => undefined)
     await waitOut1688Verify(page, log, specResolved.limits.antibotTimeout, signal)
     checkAbort()
 

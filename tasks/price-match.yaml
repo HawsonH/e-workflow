@@ -20,6 +20,7 @@ priceMatch:
   extension: "extensions/dbe-1.0.9"
   # 大白鹅插件的 ERP 登录态存在这个配置目录里；ozon.ru 对这个目录不弹滑块验证。
   profile: ozon-edge
+  proxy: http://127.0.0.1:17897
   erpLogin: dbe
   timeoutMs: 120000
   limits:

@@ -6,6 +6,8 @@
 - 每次运行在 `runs/<id>/` 下生成 `items.jsonl`、`items.csv`、`meta.json`、`errors.jsonl`、`run.log`，以及 `screenshots/`、`html/`、`downloads/`。
 - 登录态用 Playwright `storageState` 保存在 `profiles/<名称>.json`，任务里用 `profile:` 引用。
 - 工作流是 `workflows/*.json`，在控制台的画布上把任务连成节点图，按成功或失败决定下一步。
+
+【图片跟卖】工作流 `workflows/image-follow-sell.json` 从选择的表格图片列逐行提取图片，在 Ozon 以图搜索并按表格跟卖的选品规则筛选。复核页按来源行展示图片和候选商品，每张图片默认最多批准 5 个，可在工作流参数中调整；批准并收藏成功的 SKU 去重后进入店铺查重、ERP 上架及 SKU 记录。支持内嵌图片、WPS 单元格图片和图片链接。上架按钮默认会提交，测试时可将“最后点的按钮”设为“取 消”。
 - 控制台只监听 `127.0.0.1`，支持多任务排队（同时运行 2 个）、cron 定时、实时画面（可直接点击和输入）。
 
 ## 安装与启动

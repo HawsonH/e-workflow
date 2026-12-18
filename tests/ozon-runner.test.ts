@@ -11,6 +11,7 @@ import { parseTask, type Task } from '../apps/server/src/schema'
 import { startFixture, type Fixture } from './fixture-server'
 import { writeFakeExtension } from './fake-extension'
 import { writeFakeDbeExtension } from './fake-dbe-extension'
+import { TINY_PNG } from './xlsx-fixture'
 
 let fixture: Fixture
 let root: string
@@ -98,6 +99,46 @@ async function waitForReviewStatus(files: RunFiles, status: ReviewState['status'
 }
 
 describe('ozon selection', () => {
+  it('does not output an approved product if favoriting fails', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "9921:300:+10%:0:fail"
+  review: true
+  favorite: true
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0, reviewTimeout: 600000 }
+`)
+    const review = await waitForReviewStatus(files, 'awaiting', 30000)
+    submitReview(files, { [review.candidates[0].key]: 'approved' })
+    const result = await resultPromise
+    expect(result.items).toBe(0)
+    expect(files.readItems()).toHaveLength(0)
+    expect(logs.some((line) => line.includes('收藏失败') && line.includes('9921'))).toBe(true)
+  }, 90000)
+  it('searches each image, enforces per-image approval limits, and deduplicates approved SKUs', async () => {
+    const sourceDir = join(paths.runs, 'image-source')
+    const source = new RunFiles(sourceDir)
+    source.init()
+    const image = source.artifactPath('downloads', 'image.png')
+    writeFileSync(image, TINY_PNG)
+    source.appendItem({ sheet: 'S', row: 1, name: '', cost: '', image: join(sourceDir, 'missing.png'), rotation: 0 })
+    for (const row of [2, 3]) source.appendItem({ sheet: 'S', row, name: '', cost: '', image, rotation: 0 })
+    fixture.nextSearchCards.push('9911:300:+10%:0;9912:300:+10%:0', '9911:300:+10%:0')
+    const { resultPromise, files } = startOzon(`
+  terms: image
+  imageRows: "${source.itemsPath.replace(/\\/g, '/')}"
+  maxPerImage: "1"
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0, reviewTimeout: 600000 }
+`)
+    const review = await waitForReviewStatus(files, 'awaiting', 30000)
+    expect(review.candidates).toHaveLength(3)
+    const [a, b, c] = review.candidates
+    expect(() => submitReview(files, { [a.key]: 'approved', [b.key]: 'approved' })).toThrow('最多批准')
+    submitReview(files, { [a.key]: 'approved', [b.key]: 'skipped', [c.key]: 'approved' })
+    const result = await resultPromise
+    expect(result).toMatchObject({ status: 'succeeded', items: 1, errors: 1 })
+    expect(files.readItems()[0]).toMatchObject({ sku: '9911', favorited: true })
+  }, 90000)
   it('reads plugin-injected card data, matches a rule and favorites it without review', async () => {
     const { resultPromise, files } = startOzon(`
   terms: "2001:250:+15%:0"
@@ -164,6 +205,8 @@ describe('ozon selection', () => {
   it('parses supported listing-date formats and leaves invalid dates unparsed', () => {
     expect(parseListedAt('2026-12-07')?.getFullYear()).toBe(2026)
     expect(parseListedAt('07.12.2026')?.getMonth()).toBe(11)
+    expect(parseListedAt('2025-12-18(364天)')?.getFullYear()).toBe(2025)
+    expect(parseListedAt('2026-11-19（28天）')?.getDate()).toBe(19)
     expect(parseListedAt('2026-02-30')).toBeNull()
     expect(parseListedAt('暂无数据')).toBeNull()
   })

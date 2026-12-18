@@ -7,8 +7,8 @@ description: 登录 seller.lotmi-market.com 卖家后台（Hiiot 16 已迁移到
 inputs:
   shop: { label: 店铺, pick: sellerShop }
   approval: { label: 改价方式, type: choice, options: ["人工确认", "自动确认"], default: "人工确认" }
-  scope: { label: 执行范围, type: choice, options: ["选取一些", "轮询循环"], default: "选取一些" }
-  maxItems: { label: 单轮最多处理商品数, type: number, min: 1, max: 500, default: "10" }
+  scope: { label: 执行范围, type: choice, options: ["单品测试", "批量巡店", "选取一些", "全店一次", "轮询循环"], default: "单品测试" }
+  maxItems: { label: 选取一些的商品数量（最多）, type: number, min: 1, max: 500, step: 1, default: "10" }
 
 ozonSeller:
   mode: reprice

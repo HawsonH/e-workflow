@@ -2,10 +2,13 @@ name: 待备货订单采集
 description: 采集待备货订单的货号、最高价格和含包装重量。
 inputs:
   shop: { label: 店铺, pick: sellerShop, default: "" }
+  scope: { label: 执行范围, type: choice, options: ["单品测试", "批量巡店"], default: "批量巡店" }
 lotmiOrders:
   shop: "${input.shop}"
+  scope: "${input.scope}"
   baseUrl: https://seller.lotmi-market.com
   profile: ozon-seller-16
   headless: false
+  imageProxy: http://127.0.0.1:17897
 limits:
   timeout: 60000

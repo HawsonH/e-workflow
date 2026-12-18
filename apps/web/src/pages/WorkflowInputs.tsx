@@ -166,6 +166,7 @@ const PICK_NAMES: Record<PickKind, string> = {
   column: '列',
   filters: '筛选',
   rows: '行',
+  terms: '关键词',
   shop: '店铺',
   warehouse: '仓库',
   sellerShop: '卖家后台店铺',

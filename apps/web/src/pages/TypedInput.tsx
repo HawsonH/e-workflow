@@ -6,6 +6,7 @@ import { errorText } from '../ui'
 import { problemTextZh, typedProblem } from '../../../server/src/input-types'
 import { isRef } from './SheetPicker'
 import { parseRowsValue } from './rowsValue'
+import { MAX_INPUT_LENGTH } from '../../../server/src/bindings'
 
 /** An input that is a number, a choice or a switch; text and picks are handled elsewhere. */
 export const isTyped = (i: Pick<InputInfo, 'type' | 'pick'>): boolean =>
@@ -17,6 +18,11 @@ export function valueProblem(info: InputInfo, value: string): string | null {
   if (info.pick === 'rows') {
     const parsed = parseRowsValue(value)
     return parsed !== 'all' && parsed.length === 0 ? '至少选择一行' : null
+  }
+  if (info.pick === 'terms' && value !== 'all') {
+    if (value.length > MAX_INPUT_LENGTH) return '所选关键词过多，请减少选择'
+    try { const selected: unknown = JSON.parse(value); return Array.isArray(selected) && selected.length > 0 && selected.every((s) => typeof s === 'string' && s.trim()) ? null : '至少选择一个关键词' }
+    catch { return '关键词选择格式不正确' }
   }
   if (info.pick !== undefined) return null
   const p = typedProblem(info, value)

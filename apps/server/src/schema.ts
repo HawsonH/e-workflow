@@ -224,6 +224,8 @@ const ozonLimitsRaw = ozonLimitsObject.optional().transform((v) => v ?? ozonLimi
 export interface RawOzonSpec {
   plugin: 'dbe' | 'maozi'
   terms: string
+  imageRows?: string
+  maxPerImage?: string
   separator: string
   searchUrl: string
   extension: string
@@ -243,6 +245,8 @@ export type OzonSpec = RawOzonSpec
 const rawOzonSpecObject = z.strictObject({
   plugin: z.enum(['dbe', 'maozi']).default('dbe'),
   terms: z.string().min(1),
+  imageRows: z.string().min(1).optional(),
+  maxPerImage: z.string().min(1).optional(),
   separator: z.string().min(1).default('；'),
   searchUrl: z.string().min(1).default('https://www.ozon.ru/search/?text={term}'),
   extension: z.string().min(1),
@@ -386,15 +390,15 @@ const ozonSellerSelectorsObject = z.strictObject({
   shopItem: z.string().min(1).default('[data-widget="currentSellerInfo"] [role="menuitem"], [data-widget="currentSellerInfo"] li'),
   listRow: z.string().min(1).default('tbody tr'),
   nextPage: z.string().min(1).default('[aria-label="Следующая страница"], button[data-widget="pagination-next"]'),
-  saveButton: z.string().min(1).default('button:has-text("Сохранить")'),
+  saveButton: z.string().min(1).default('button:has-text("Сохранить"), button:has-text("保存")'),
 })
 const ozonSellerSelectors = ozonSellerSelectorsObject.optional().transform((v) => v ?? ozonSellerSelectorsObject.parse({}))
 
-export const OZON_SELLER_MODES = ['reprice', 'shops'] as const
+export const OZON_SELLER_MODES = ['reprice', 'shops', 'order'] as const
 export type OzonSellerMode = (typeof OZON_SELLER_MODES)[number]
 export const OZON_SELLER_APPROVALS = ['人工确认', '自动确认'] as const
 export type OzonSellerApproval = (typeof OZON_SELLER_APPROVALS)[number]
-export const OZON_SELLER_SCOPES = ['选取一些', '轮询循环'] as const
+export const OZON_SELLER_SCOPES = ['单品测试', '批量巡店', '选取一些', '全店一次', '轮询循环'] as const
 export type OzonSellerScope = (typeof OZON_SELLER_SCOPES)[number]
 
 /**
@@ -417,6 +421,8 @@ const ozonSellerLimits = ozonSellerLimitsObject.optional().transform((v) => v ??
 
 export interface OzonSellerSpec {
   mode: OzonSellerMode
+  allowPromotionExitSku?: string
+  rows?: string
   shop: string
   /** '人工确认' or '自动确认', or an ${input.*} placeholder that resolves to one. */
   approval: string
@@ -437,6 +443,8 @@ export interface OzonSellerSpec {
 
 const ozonSellerSchema: z.ZodType<OzonSellerSpec> = z.strictObject({
   mode: z.enum(OZON_SELLER_MODES).default('reprice'),
+  allowPromotionExitSku: z.string().min(1).optional(),
+  rows: z.string().min(1).optional(),
   shop: z.string().max(200).default(''),
   approval: approvalOrInput.default('人工确认'),
   scope: scopeOrInput.default('选取一些'),
@@ -498,6 +506,7 @@ export interface SheetImagesSpec {
   nameColumn: string
   costColumn: string
   imageColumn: string
+  imageOnly?: boolean
   maxRows?: number
 }
 
@@ -508,6 +517,7 @@ const sheetImagesSchema: z.ZodType<SheetImagesSpec> = z.strictObject({
   nameColumn: z.string().min(1),
   costColumn: z.string().min(1),
   imageColumn: z.string().min(1),
+  imageOnly: z.boolean().optional(),
   maxRows: z.number().int().min(1).max(1_000_000).optional(),
 })
 
@@ -638,6 +648,7 @@ export interface RawSheetSpec {
   where: string | Record<string, string[]>
   separator: string
   dedupe: boolean
+  selectedTerms?: string
 }
 
 export interface SheetSpec {
@@ -649,6 +660,7 @@ export interface SheetSpec {
   dedupe: boolean
   /** True when `where`'s values came from the console's exact-match picker, not a hand-typed filter. */
   exact?: boolean
+  selectedTerms?: string
 }
 
 const rawSheetSchema: z.ZodType<RawSheetSpec> = z.strictObject({
@@ -663,6 +675,7 @@ const rawSheetSchema: z.ZodType<RawSheetSpec> = z.strictObject({
     ),
   separator: z.string().min(1).default('；'),
   dedupe: z.boolean().default(true),
+  selectedTerms: z.string().optional(),
 })
 
 /* ---------------------------------------------------------------- task */
@@ -685,7 +698,7 @@ export interface Task {
   pluginCall?: PluginCallSpec
   sheetImages?: SheetImagesSpec
   priceMatch?: PriceMatchSpec
-  ali1688PriceMatch?: { rows: string; cards: number | string; prefetch: number; maxRows?: number; profile: string; proxy?: string; extension?: string; headless: boolean; timeoutMs: number; baseUrl: string; limits: { scrollTimes: number; scrollDelay: number; annotateTimeout: number; antibotTimeout: number } }
+  ali1688PriceMatch?: { rows: string; cards: number | string; mode: string; prefetch: number; maxRows?: number; profile: string; proxy?: string; extension?: string; headless: boolean; timeoutMs: number; baseUrl: string; limits: { scrollTimes: number; scrollDelay: number; annotateTimeout: number; antibotTimeout: number } }
   sheetMerge?: { clean: string; ozon: string; ali: string }
   skuCheck?: { source: string; shop: string }
   skuRecord?: { listing: string; source: string }
@@ -693,8 +706,8 @@ export interface Task {
   ali1688Detail?: Ali1688DetailSpec
   ozonSeller?: OzonSellerSpec
   pricing?: PricingSpec
-  lotmiOrders?: { baseUrl: string; profile: string; shop: string; headless: boolean; proxy?: string; loginTimeout: number; maxPages: number }
-  orderCost?: { source: string }
+  lotmiOrders?: { baseUrl: string; profile: string; shop: string; scope: string; headless: boolean; proxy?: string; imageProxy?: string; loginTimeout: number; maxPages: number }
+  orderCost?: { source: string; prepared?: string; match?: string; prepare?: boolean }
 }
 
 const taskLimitsObject = z.strictObject({
@@ -750,6 +763,7 @@ const taskSchema = z
     priceMatch: priceMatchSchema.optional(),
     ali1688PriceMatch: z.strictObject({
       rows: z.string().min(1),
+      mode: z.string().refine((v) => ['web', 'assistant', '网页', '采购助手'].includes(v) || /^\$\{input\.[A-Za-z]\w{0,39}\}$/.test(v), '搜索方式必须是网页或采购助手').default('web'),
       cards: z.union([z.number().int().min(1).max(500), z.string().min(1)]).default(30),
       prefetch: z.number().int().min(0).max(50).default(0),
       maxRows: z.number().int().positive().optional(),
@@ -758,7 +772,7 @@ const taskSchema = z
       extension: z.string().min(1).optional(),
       headless: z.boolean().default(false),
       timeoutMs: z.number().int().min(1000).max(600000).default(60000),
-      baseUrl: z.string().min(1).default('https://s.1688.com'),
+      baseUrl: z.string().min(1).default('https://www.1688.com/'),
       limits: z.strictObject({
         scrollTimes: z.number().int().min(0).max(50).default(15),
         scrollDelay: z.number().int().min(0).max(10000).default(1000),
@@ -773,8 +787,8 @@ const taskSchema = z
     ali1688Detail: ali1688DetailSchema.optional(),
     ozonSeller: ozonSellerSchema.optional(),
     pricing: pricingSchema.optional(),
-    lotmiOrders: z.strictObject({ baseUrl: z.string().url().default('https://seller.lotmi-market.com'), profile: z.string().min(1).default('ozon-seller-16'), shop: z.string().default(''), headless: z.boolean().default(false), proxy: z.string().optional(), loginTimeout: z.number().int().min(1000).default(600000), maxPages: z.number().int().min(1).max(500).default(50) }).optional(),
-    orderCost: z.strictObject({ source: z.string().min(1) }).optional(),
+    lotmiOrders: z.strictObject({ baseUrl: z.string().url().default('https://seller.lotmi-market.com'), profile: z.string().min(1).default('ozon-seller-16'), shop: z.string().default(''), scope: z.string().default('批量巡店'), headless: z.boolean().default(false), proxy: z.string().optional(), imageProxy: z.string().url().optional(), loginTimeout: z.number().int().min(1000).default(600000), maxPages: z.number().int().min(1).max(500).default(50) }).optional(),
+    orderCost: z.strictObject({ source: z.string().min(1), prepared: z.string().min(1).optional(), match: z.string().min(1).optional(), prepare: z.boolean().optional() }).optional(),
   })
   .superRefine((t, ctx) => {
     const blocks: { name: string; present: boolean }[] = [

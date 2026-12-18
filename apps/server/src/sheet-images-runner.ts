@@ -53,6 +53,13 @@ export function resolveColumns(rows: string[][], nameColumn: string, costColumn:
   }
 }
 
+function imageOnlyColumns(rows: string[][], imageColumn: string, sheet: string): ColumnSet {
+  const data = isColumnLetter(imageColumn)
+    ? { at: -1, col: columnOf(imageColumn) }
+    : (() => { const found = findHeader(rows, [imageColumn], sheet); return { at: found.at, col: found.col.get(imageColumn) as number } })()
+  return { name: data.col, cost: data.col, image: data.col, dataFrom: data.at + 1 }
+}
+
 interface SheetOutcome {
   rows: number
   withImage: number
@@ -92,25 +99,28 @@ export function listSheetRows(
   nameColumn: string,
   costColumn: string,
   imageColumn: string,
+  imageOnly = false,
 ): { rows: SheetRowInfo[]; truncated: boolean } {
   const rows = wb.rows(sheetName)
-  const cols = resolveColumns(rows, nameColumn, costColumn, imageColumn, sheetName)
+  const cols = imageOnly ? imageOnlyColumns(rows, imageColumn, sheetName) : resolveColumns(rows, nameColumn, costColumn, imageColumn, sheetName)
   const out: SheetRowInfo[] = []
   let truncated = false
-  for (let r = cols.dataFrom; r < rows.length; r++) {
-    const row = rows[r]
-    if (!row || row.every((c) => c.trim() === '')) continue
-    const name = (row[cols.name] ?? '').trim()
-    if (name === '') continue
+  const end = imageOnly ? Math.max(rows.length, index.lastRow(sheetName, cols.image) + 1) : rows.length
+  for (let r = cols.dataFrom; r < end; r++) {
+    const row = rows[r] ?? (imageOnly ? [] : undefined)
+    if (!row) continue
+    const name = imageOnly ? `第 ${r + 1} 行` : (row[cols.name] ?? '').trim()
+    if (!imageOnly && name === '') continue
     if (out.length >= MAX_ROWS_LISTED) {
       truncated = true
       break
     }
     const cellText = row[cols.image] ?? ''
     const dispimgId = XlsxImageIndex.dispimgId(cellText)
-    const hit = dispimgId ? index.byId(dispimgId) : index.atRow(sheetName, r, cols.image)
+    const hit = dispimgId ? index.byId(dispimgId) : index.atRow(sheetName, r, cols.image, imageOnly)
     const hasImage = hit !== null || hasExternalImage(cellText)
-    out.push({ row: r + 1, name, cost: (row[cols.cost] ?? '').trim(), hasImage })
+    if (imageOnly && !hasImage && row.every((c) => c.trim() === '')) continue
+    out.push({ row: r + 1, name, cost: imageOnly ? '' : (row[cols.cost] ?? '').trim(), hasImage })
   }
   return { rows: out, truncated }
 }
@@ -126,16 +136,18 @@ async function processSheet(
   rowFilter: Set<number> | null,
   counts: { picked: number; images: number },
   selected: { sheet: string; row: number; hasImage: boolean }[],
+  warn: (message: string) => void,
 ): Promise<SheetOutcome> {
   const rows = wb.rows(sheetName)
-  const cols = resolveColumns(rows, spec.nameColumn, spec.costColumn, spec.imageColumn, sheetName)
+  const cols = spec.imageOnly ? imageOnlyColumns(rows, spec.imageColumn, sheetName) : resolveColumns(rows, spec.nameColumn, spec.costColumn, spec.imageColumn, sheetName)
   const outcome: SheetOutcome = { rows: 0, withImage: 0, skippedNoImage: 0 }
 
-  for (let r = cols.dataFrom; r < rows.length && remaining.n > 0; r++) {
-    const row = rows[r]
-    if (!row || row.every((c) => c.trim() === '')) continue
-    const name = (row[cols.name] ?? '').trim()
-    if (name === '') continue
+  const end = spec.imageOnly ? Math.max(rows.length, index.lastRow(sheetName, cols.image) + 1) : rows.length
+  for (let r = cols.dataFrom; r < end && remaining.n > 0; r++) {
+    const row = rows[r] ?? (spec.imageOnly ? [] : undefined)
+    if (!row || (!spec.imageOnly && row.every((c) => c.trim() === ''))) continue
+    const name = spec.imageOnly ? `第 ${r + 1} 行` : (row[cols.name] ?? '').trim()
+    if (!spec.imageOnly && name === '') continue
     if (rowFilter && !rowFilter.has(r + 1)) continue
     counts.picked++
     outcome.rows++
@@ -144,17 +156,18 @@ async function processSheet(
 
     const cellText = row[cols.image] ?? ''
     const dispimgId = XlsxImageIndex.dispimgId(cellText)
-    const hit = dispimgId ? index.byId(dispimgId) : index.atRow(sheetName, r, cols.image)
+    const hit = dispimgId ? index.byId(dispimgId) : index.atRow(sheetName, r, cols.image, spec.imageOnly)
     let bytes: Buffer
     let ext: string
     if (hit) {
-      bytes = index.bytesOf(hit.part)
+      try { bytes = index.bytesOf(hit.part) } catch { outcome.skippedNoImage++; warn(`分表“${sheetName}”第 ${r + 1} 行图片读取失败`); continue }
       ext = extOf(hit.part)
     } else {
       const ref = externalImageRefOf(cellText)
-      const fetched = ref ? await fetchExternalImage(ref) : null
+      const fetched = ref ? await fetchExternalImage(ref).catch(() => null) : null
       if (!fetched) {
         outcome.skippedNoImage++
+        if (!spec.imageOnly || row.some((c) => c.trim() !== '') || rowFilter?.has(r + 1)) warn(`分表“${sheetName}”第 ${r + 1} 行没有可读取的图片`)
         continue
       }
       bytes = fetched.bytes
@@ -169,7 +182,7 @@ async function processSheet(
       sheet: sheetName,
       row: r + 1,
       name,
-      cost: (row[cols.cost] ?? '').trim(),
+      cost: spec.imageOnly ? '' : (row[cols.cost] ?? '').trim(),
       image: dest,
       rotation: hit?.rotation ?? 0,
       rowsFile: files.itemsPath,
@@ -221,9 +234,9 @@ export async function runSheetImagesTask(task: Task, opts: SheetImagesRunOptions
     for (const sheetName of sheetNames) {
       if (signal.aborted) break
       try {
-        const columns = resolveColumns(wb.rows(sheetName), raw.nameColumn, raw.costColumn, raw.imageColumn, sheetName)
+        const columns = raw.imageOnly ? imageOnlyColumns(wb.rows(sheetName), raw.imageColumn, sheetName) : resolveColumns(wb.rows(sheetName), raw.nameColumn, raw.costColumn, raw.imageColumn, sheetName)
         headers[sheetName] = columns.dataFrom === 0 ? null : columns.dataFrom
-        const outcome = await processSheet(wb, index, sheetName, raw, files, remaining, rowFilter, counts, selected)
+        const outcome = await processSheet(wb, index, sheetName, raw, files, remaining, rowFilter, counts, selected, (message) => log('warn', message))
         totalRows += outcome.rows
         totalWithImage += outcome.withImage
         totalSkipped += outcome.skippedNoImage
@@ -250,6 +263,12 @@ export async function runSheetImagesTask(task: Task, opts: SheetImagesRunOptions
       log('error', message)
       files.finalizeCsv()
       return { status: 'failed', items: 0, pages: 0, errors: 1, error: message }
+    }
+    if (raw.imageOnly && totalWithImage === 0) {
+      const message = '所选图片列没有可读取的图片'
+      log('error', message)
+      files.finalizeCsv()
+      return { status: 'failed', items: 0, pages: sheetNames.length, errors: 1, error: message }
     }
 
     writeFileSync(join(files.dir, 'source-manifest.json'), JSON.stringify({ file: raw.file, kind: wb.kind, headers, selected }))

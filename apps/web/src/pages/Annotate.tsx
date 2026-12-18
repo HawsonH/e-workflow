@@ -37,6 +37,14 @@ function cny(n: number | null, rate: number): string {
   return n === null ? '-' : `≈¥${(n * rate).toFixed(2)}`
 }
 
+/** Older 1688 drafts store merchandise and shipping separately. */
+function quoteCost(q: AnnotateQuote): string {
+  if (!q.price.trim()) return ''
+  if (!q.shipping.trim()) return q.price
+  const total = Number(q.price) + Number(q.shipping)
+  return Number.isFinite(total) ? String(Math.round((total + Number.EPSILON) * 100) / 100) : ''
+}
+
 /** List of priceMatch runs that have annotation data, for when this page is opened directly rather than from a workflow node. */
 function RunList({ onPick }: { onPick: (id: string) => void }) {
   const [runs, setRuns] = useState<AnnotateSummary[] | null>(null)
@@ -90,6 +98,11 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
   const [selRow, setSelRow] = useState<string | null>(null)
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [quotes, setQuotes] = useState<Record<string, AnnotateQuote>>({})
+  const [editingQuote, setEditingQuote] = useState<string | null>(null)
+  const pendingQuote = useRef<{ row: string; id: string } | null>(null)
+  const clickTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const cancelClick = (id: string) => { const timer = clickTimers.current.get(id); if (timer) clearTimeout(timer); clickTimers.current.delete(id) }
+  const cancelAllClicks = () => { for (const timer of clickTimers.current.values()) clearTimeout(timer); clickTimers.current.clear() }
   const quoteRef = useRef<Record<string, AnnotateQuote>>({})
   const saveChain = useRef<Promise<void>>(Promise.resolve())
   const localDrafts = useRef<Record<string, Record<string, AnnotateQuote>>>({})
@@ -137,11 +150,29 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
   const canDecide = current?.status === 'ready' && !currentDecided
 
   useEffect(() => {
+    const resumeQuote = () => {
+      const pending = pendingQuote.current
+      if (!pending || document.visibilityState !== 'visible') return
+      pendingQuote.current = null
+      if (state?.platform === '1688' && canDecide && current?.key === pending.row && !quoteRef.current[pending.id]?.price.trim()) {
+        setEditingQuote(pending.id)
+      }
+    }
+    window.addEventListener('focus', resumeQuote)
+    document.addEventListener('visibilitychange', resumeQuote)
+    return () => { window.removeEventListener('focus', resumeQuote); document.removeEventListener('visibilitychange', resumeQuote) }
+  }, [state?.platform, canDecide, current?.key])
+
+  useEffect(() => {
+    cancelAllClicks()
+    pendingQuote.current = null
     const draft = selRow && state?.platform === '1688' ? state.drafts?.[selRow] ?? {} : {}
     quoteRef.current = draft
     setQuotes(draft)
-    setChecked(new Set(Object.keys(draft)))
+    setChecked(new Set(Object.entries(draft).filter(([, q]) => q.selected !== false).map(([id]) => id)))
+    setEditingQuote(null)
   }, [selRow, state?.platform])
+  useEffect(() => () => cancelAllClicks(), [])
   useEffect(() => setBrokenThumbs(new Set()), [selRow])
 
   // A big view of one picture, opened by double-clicking the original or a candidate. The rotation is the same as the small one.
@@ -151,13 +182,11 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
     if (!canDecide) return
     if (state?.platform === '1688' && current) {
       const next = { ...quoteRef.current }
-      if (id in next) delete next[id]
-      else {
-        next[id] = { price: '', shipping: '' }
-        const url = current.candidates.find((c) => c.id === id)?.url
-        if (url) window.open(url, '_blank', 'noopener,noreferrer')
-      }
+      const selected = !checked.has(id)
+      next[id] = { ...(next[id] ?? { price: '', shipping: '0' }), selected }
       saveQuoteDraft(current.key, next)
+      setChecked((prev) => { const updated = new Set(prev); if (selected) updated.add(id); else updated.delete(id); return updated })
+      return
     }
     setChecked((prev) => {
       const next = new Set(prev)
@@ -189,8 +218,8 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
         if (state?.platform === '1688') await saveChain.current
         if (state?.platform === '1688' && verdict === 'same') {
           const selected = [...checked].map((id) => quoteRef.current[id]).filter(Boolean)
-          if (selected.some((q) => q.price.trim() && (!Number.isFinite(Number(q.price)) || Number(q.price) <= 0 || !q.shipping.trim() || !Number.isFinite(Number(q.shipping)) || Number(q.shipping) < 0))) throw new Error('请填写有效商品价和分摊运费，包邮请填 0')
-          if (!selected.some((q) => q.price.trim())) throw new Error('请至少填写一份商品价')
+          if (selected.some((q) => q.price.trim() && (!Number.isFinite(Number(q.price)) || Number(q.price) <= 0 || !q.shipping.trim() || !Number.isFinite(Number(q.shipping)) || Number(q.shipping) < 0))) throw new Error('请填写大于 0 的有效单件成本（含运费）')
+          if (!selected.some((q) => q.price.trim())) throw new Error('请至少填写一份单件成本')
         }
         await api.decideAnnotate(runId, current.key, verdict, verdict === 'same' ? [...checked] : undefined)
         load()
@@ -249,7 +278,7 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [decide, moveSel, current, zoom])
+  }, [decide, moveSel, current, zoom, checked])
 
   const finish = async () => {
     if (!window.confirm('结束并导出会收尾这次运行，还没轮到的行不会再处理。确定结束吗？')) return
@@ -285,7 +314,7 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
   const ranked = topBySales(selectedCandidates)
   const ali = state.platform === '1688'
   const displayQuotes = canDecide ? quotes : currentDecided?.quotes ?? {}
-  const validCosts = Object.values(displayQuotes).filter((q) => q.price.trim() && q.shipping.trim() && Number.isFinite(Number(q.price)) && Number(q.price) > 0 && Number.isFinite(Number(q.shipping)) && Number(q.shipping) >= 0).map((q) => Number(q.price) + Number(q.shipping))
+  const validCosts = selectedCandidates.map((c) => displayQuotes[c.id]).filter((q): q is AnnotateQuote => !!q && !!q.price.trim() && !!q.shipping.trim() && Number.isFinite(Number(q.price)) && Number(q.price) > 0 && Number.isFinite(Number(q.shipping)) && Number(q.shipping) >= 0).map((q) => Number(q.price) + Number(q.shipping))
 
   return (
     <>
@@ -360,6 +389,7 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
                       <AlertTriangle size={12} /> {current.error}
                     </div>
                   )}
+                  {ali && current.status === 'searching' && current.error && <button className="btn warn" onClick={() => go('live', runId)}>打开实时画面处理</button>}
                   {currentDecided && <div className="muted annotate-locked">标注已提交，不能修改。</div>}
                 </div>
               </div>
@@ -375,32 +405,52 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
                     return (
                       <div
                         key={c.id}
-                        className={`annotate-card${on ? ' on' : ''}${canDecide ? '' : ' locked'}`}
-                        onClick={(event) => { if (event.detail < 2) toggleCard(c.id) }}
-                        onDoubleClick={() => src && setZoom({ src, rotation: 0, caption: c.title ?? c.id })}
+                        className={`annotate-card${on ? ' on' : ''}${!canDecide ? ' locked' : ''}`}
+                        onClick={(event) => {
+                          if (event.detail > 1) return
+                          if (!ali) { toggleCard(c.id); return }
+                          cancelClick(c.id)
+                          clickTimers.current.set(c.id, setTimeout(() => { clickTimers.current.delete(c.id); toggleCard(c.id) }, 250))
+                        }}
+                        onDoubleClick={() => { cancelClick(c.id); if (!ali && src) setZoom({ src, rotation: 0, caption: c.title ?? c.id }) }}
                         role="checkbox"
                         aria-checked={on}
+                        aria-label={`选择商品：${c.title ?? c.id}`}
                         tabIndex={0}
+                        onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === ' ' || event.key === 'Enter')) { event.preventDefault(); event.stopPropagation(); toggleCard(c.id) } }}
                       >
                         <span className="annotate-card-num">{i + 1}</span>
                         {src && (
                           <img
                             src={src}
                             alt=""
+                            title="双击放大"
+                            onDoubleClick={(e) => { e.stopPropagation(); cancelClick(c.id); setZoom({ src, rotation: 0, caption: c.title ?? c.id }) }}
                             onError={() => {
                               if (thumb) setBrokenThumbs((prev) => new Set(prev).add(c.id))
                             }}
                           />
                         )}
                         <div className="annotate-card-body">
-                          <span className="annotate-card-price">
-                            {ali ? (c.price === null ? '参考价 -' : '参考价 ¥' + c.price) : <>{rub(c.price)} <span className="muted">{cny(c.price, rate)}</span></>}
-                          </span>
+                          {ali && editingQuote === c.id && canDecide ? (
+                            <label className="ali-card-editor" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                              单件成本（含运费）¥
+                              <input autoFocus type="number" min="0.01" step="0.01" aria-label={`${c.title ?? c.id} 的单件成本`} value={quoteCost(quotes[c.id] ?? { price: '', shipping: '0' })}
+                                onChange={(e) => { const value = e.target.value; saveQuoteDraft(current.key, { ...quoteRef.current, [c.id]: { price: value, shipping: '0', selected: value.trim() ? true : (quoteRef.current[c.id]?.selected ?? false) } }); if (value.trim()) setChecked((prev) => new Set(prev).add(c.id)) }}
+                                onBlur={() => setEditingQuote(null)}
+                                onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setEditingQuote(null) } }} />
+                            </label>
+                          ) : (
+                            <span className={`annotate-card-price${ali && canDecide ? ' ali-editable-price' : ''}`} title={ali && canDecide ? '双击输入或修改单件成本' : undefined}
+                              onDoubleClick={ali && canDecide ? (e) => { e.stopPropagation(); cancelClick(c.id); setEditingQuote(c.id) } : undefined}>
+                              {ali ? (displayQuotes[c.id] && quoteCost(displayQuotes[c.id]) ? `成本价 ¥${quoteCost(displayQuotes[c.id])}` : '未标注成本价') : <>{rub(c.price)} <span className="muted">{cny(c.price, rate)}</span></>}
+                            </span>
+                          )}
                           <span className="muted">月销 {c.sales ?? '-'}</span>
                           {!ali && <span className="muted">跟卖人数 {c.sellerCount ?? '暂无数据'}</span>}
                           {c.listedAt && <span className="muted">上架时间 {c.listedAt}</span>}
                           {c.url && (
-                            <a href={c.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="annotate-card-link">
+                            <a href={c.url} target="_blank" rel="noreferrer" onClick={(e) => { e.stopPropagation(); pendingQuote.current = ali && canDecide && !quoteRef.current[c.id]?.price.trim() ? { row: current.key, id: c.id } : null }} onDoubleClick={(e) => e.stopPropagation()} className="annotate-card-link">
                               {c.title ?? c.id} <ExternalLink size={11} />
                             </a>
                           )}
@@ -411,20 +461,6 @@ function AnnotateRun({ runId, go, toast }: { runId: string; go: Shared['go']; to
                 </div>
               )}
 
-              {ali && canDecide && checked.size > 0 && <div className="ali-quotes">
-                {[...checked].map((id) => {
-                  const candidate = current.candidates.find((c) => c.id === id)
-                  const quote = quotes[id] ?? { price: '', shipping: '' }
-                  return <div className="ali-quote" key={id}>
-                    <a href={candidate?.url ?? '#'} target="_blank" rel="noreferrer">{candidate?.title ?? id} <ExternalLink size={12} /></a>
-                    <label>单件商品价 ¥<input type="number" min="0" step="0.01" value={quote.price} onChange={(e) => saveQuoteDraft(current.key, { ...quoteRef.current, [id]: { ...quote, price: e.target.value } })} /></label>
-                    <label>单件分摊运费 ¥<input type="number" min="0" step="0.01" value={quote.shipping} onChange={(e) => saveQuoteDraft(current.key, { ...quoteRef.current, [id]: { ...quote, shipping: e.target.value } })} /></label>
-                    <span>合计 {quote.price.trim() && quote.shipping.trim() ? '¥' + (Number(quote.price) + Number(quote.shipping)).toFixed(2) : '-'}</span>
-                  </div>
-                })}
-                <div className="muted">商品价留空表示放弃该商品；包邮请将运费填 0。</div>
-              </div>}
-              {ali && currentDecided?.quotes && <div className="ali-quotes">{Object.entries(currentDecided.quotes).map(([id, q]) => <div className="ali-quote" key={id}><span>{current.candidates.find((c) => c.id === id)?.title ?? id}</span><span>商品价 ¥{q.price}</span><span>运费 ¥{q.shipping}</span><span>合计 ¥{(Number(q.price) + Number(q.shipping)).toFixed(2)}</span></div>)}</div>}
               {ali ? <div className="annotate-preview statusline"><span>有效报价 {validCosts.length}</span><span>平均成本 {validCosts.length ? '¥' + (validCosts.reduce((a, b) => a + b, 0) / validCosts.length).toFixed(2) : '-'}</span></div> : <div className="annotate-preview statusline">
                 <span>最低价 {rub(preview.min)}</span>
                 <span>销量前三价 {ranked.length ? ranked.map((c) => rub(c.price)).join(' / ') : '-'}</span>

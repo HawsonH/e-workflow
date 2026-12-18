@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Store } from './db'
 import { RunFiles } from './output'
@@ -11,6 +11,7 @@ export class SkuDatabase {
       CREATE TABLE IF NOT EXISTS sku_listings (sku TEXT NOT NULL, shop TEXT NOT NULL, price TEXT NOT NULL DEFAULT '', strike_price TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, recorded_at TEXT NOT NULL, source_run TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (sku, shop));
       CREATE TABLE IF NOT EXISTS sku_events (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, shop TEXT NOT NULL, action TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL, UNIQUE (sku, shop, action, data));
       CREATE TABLE IF NOT EXISTS sku_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sku_stages (sku TEXT NOT NULL, shop TEXT NOT NULL, stage TEXT NOT NULL, state TEXT NOT NULL, at TEXT NOT NULL, run_id TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(sku, shop, stage));
     `)
   }
 
@@ -23,7 +24,10 @@ export class SkuDatabase {
   }
 
   list(query: string, shop: string) {
-    return this.store.db.prepare(`SELECT l.*, p.title, p.url FROM sku_listings l JOIN sku_products p ON p.sku=l.sku
+    return this.store.db.prepare(`SELECT l.*, p.title, p.url,
+      (SELECT state FROM sku_stages s WHERE s.sku=l.sku AND s.shop=l.shop AND s.stage='initial') AS initial_stage,
+      (SELECT state FROM sku_stages s WHERE s.sku=l.sku AND s.shop=l.shop AND s.stage='order') AS order_stage
+      FROM sku_listings l JOIN sku_products p ON p.sku=l.sku
       WHERE l.deleted=0 AND (l.sku LIKE ? OR p.title LIKE ?) AND l.shop LIKE ? ORDER BY l.recorded_at DESC LIMIT 500`)
       .all('%' + query + '%', '%' + query + '%', '%' + shop + '%')
   }
@@ -34,11 +38,56 @@ export class SkuDatabase {
     const counts = Object.fromEntries(['sku_products', 'sku_listings', 'sku_events'].map((table) => [table, Number((db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count)])) as Record<string, number>
     db.exec('BEGIN IMMEDIATE')
     try {
-      db.exec('DELETE FROM sku_events; DELETE FROM sku_listings; DELETE FROM sku_products;')
+      db.exec('DELETE FROM sku_events; DELETE FROM sku_stages; DELETE FROM sku_listings; DELETE FROM sku_products;')
       db.prepare("INSERT INTO sku_meta (key,value) VALUES ('historyCutoffMs',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Date.now()))
       db.exec('COMMIT')
     } catch (e) { db.exec('ROLLBACK'); throw e }
     return { products: counts.sku_products, listings: counts.sku_listings, events: counts.sku_events }
+  }
+
+  stage(sku: string, shop: string, stage: 'initial' | 'order'): string | null {
+    return (this.store.db.prepare('SELECT state FROM sku_stages WHERE sku=? AND shop=? AND stage=?').get(sku, shop, stage) as { state: string } | undefined)?.state ?? null
+  }
+
+  claimStage(sku: string, shop: string, stage: 'initial' | 'order', runId: string, data: Record<string, unknown> = {}, repeat = false): boolean {
+    const db = this.store.db, at = new Date().toISOString()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const deleted = db.prepare('SELECT deleted FROM sku_listings WHERE sku=? AND shop=?').get(sku, shop) as { deleted: number } | undefined
+      if (deleted?.deleted) { db.exec('COMMIT'); return false }
+      const previous = repeat ? db.prepare("SELECT at,run_id,data FROM sku_stages WHERE sku=? AND shop=? AND stage=? AND state='done'").get(sku, shop, stage) : undefined
+      const payload = previous ? { ...data, previousStage: previous } : data
+      const result = db.prepare("INSERT INTO sku_stages(sku,shop,stage,state,at,run_id,data) VALUES (?,?,?,'pending',?,?,?) ON CONFLICT(sku,shop,stage) DO UPDATE SET state='pending',at=excluded.at,run_id=excluded.run_id,data=excluded.data WHERE sku_stages.state='done' AND ?=1").run(sku, shop, stage, at, runId, JSON.stringify(payload), repeat ? 1 : 0)
+      if (result.changes) {
+        db.prepare("INSERT OR IGNORE INTO sku_products(sku,title,url,updated_at) VALUES (?,?,?,?)").run(sku, String(data.title ?? ''), String(data.url ?? ''), at)
+        db.prepare("INSERT OR IGNORE INTO sku_listings(sku,shop,status,recorded_at,source_run) VALUES (?,?,'上架状态待核对',?,?)").run(sku, shop, at, runId)
+      }
+      db.exec('COMMIT')
+      return Boolean(result.changes)
+    } catch (e) { db.exec('ROLLBACK'); throw e }
+  }
+
+  releaseStage(sku: string, shop: string, stage: 'initial' | 'order', runId: string): void {
+    const row = this.store.db.prepare("SELECT data FROM sku_stages WHERE sku=? AND shop=? AND stage=? AND state='pending' AND run_id=?").get(sku, shop, stage, runId) as { data: string } | undefined
+    const previous = row ? (JSON.parse(row.data) as { previousStage?: { at: string; run_id: string; data: string } }).previousStage : undefined
+    if (previous) {
+      this.store.db.prepare("UPDATE sku_stages SET state='done',at=?,run_id=?,data=? WHERE sku=? AND shop=? AND stage=? AND state='pending' AND run_id=?").run(previous.at, previous.run_id, previous.data, sku, shop, stage, runId)
+      return
+    }
+    this.store.db.prepare("DELETE FROM sku_stages WHERE sku=? AND shop=? AND stage=? AND state='pending' AND run_id=?").run(sku, shop, stage, runId)
+  }
+
+  completeStage(sku: string, shop: string, stage: 'initial' | 'order', runId: string, data: Record<string, unknown>, at = new Date().toISOString()): void {
+    const db = this.store.db
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const changed = db.prepare("UPDATE sku_stages SET state='done',at=?,data=? WHERE sku=? AND shop=? AND stage=? AND state='pending' AND run_id=?").run(at, JSON.stringify(data), sku, shop, stage, runId)
+      if (!changed.changes) throw new Error('改价状态已变化，无法记录完成')
+      db.prepare("INSERT OR IGNORE INTO sku_products (sku,title,url,updated_at) VALUES (?,?,?,?)").run(sku, String(data.title ?? ''), String(data.url ?? ''), at)
+      db.prepare("INSERT OR IGNORE INTO sku_listings (sku,shop,status,recorded_at,source_run) VALUES (?,?,'上架状态待核对',?,?)").run(sku, shop, at, runId)
+      db.prepare('INSERT OR IGNORE INTO sku_events (sku,shop,action,data,at) VALUES (?,?,?,?,?)').run(sku, shop, stage === 'initial' ? 'initial_reprice' : 'order_reprice', JSON.stringify({ runId, ...data }), at)
+      db.exec('COMMIT')
+    } catch (e) { db.exec('ROLLBACK'); throw e }
   }
 
   record(runId: string, rows: Record<string, unknown>[], products: Record<string, unknown>[] = []): number {
@@ -77,8 +126,27 @@ export class SkuDatabase {
       const path = join(paths.runs, dir.name)
       if (cutoff > 0 && statSync(path).mtimeMs <= cutoff) continue
       const files = new RunFiles(path)
-      const rows = files.readItems().filter((r) => String(r._key ?? '').startsWith('erp:'))
+      const items = files.readItems()
+      const rows = items.filter((r) => String(r._key ?? '').startsWith('erp:'))
       if (rows.length) count += this.record(dir.name, rows)
+      for (const row of items.filter((r) => r.outcome === '已写入')) {
+        const sku = String(row.sku ?? ''), shop = String(row.shop ?? '')
+        if (!/^\d+$/.test(sku) || !shop) continue
+        const at = String(row._scrapedAt ?? new Date().toISOString())
+        if (cutoff && Date.parse(at) <= cutoff) continue
+        if (this.claimStage(sku, shop, 'initial', dir.name, row)) this.completeStage(sku, shop, 'initial', dir.name, row, at)
+      }
+    }
+    const ledgerPath = join(paths.data, 'ozon-seller-ledger.json')
+    if (existsSync(ledgerPath)) {
+      try {
+        const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) as Record<string, { updatedAt?: string; original?: number; written?: number }>
+        for (const [key, entry] of Object.entries(ledger)) {
+          const [shop, sku] = key.split('\u0000')
+          if (!shop || !/^\d+$/.test(sku ?? '') || !entry.updatedAt || !Number.isFinite(Date.parse(entry.updatedAt)) || (cutoff && Date.parse(entry.updatedAt) <= cutoff)) continue
+          if (this.claimStage(sku, shop, 'initial', 'legacy-ledger', entry)) this.completeStage(sku, shop, 'initial', 'legacy-ledger', entry, entry.updatedAt)
+        }
+      } catch { /* An unreadable old ledger is not evidence of a successful change. */ }
     }
     return count
   }
@@ -89,6 +157,7 @@ export class SkuDatabase {
     try {
       const result = db.prepare('UPDATE sku_listings SET shop=?,price=?,strike_price=? WHERE sku=? AND shop=? AND deleted=0').run(input.newShop, input.price, input.strikePrice, sku, shop)
       if (!result.changes) { db.exec('ROLLBACK'); return false }
+      if (shop !== input.newShop) db.prepare('UPDATE sku_stages SET shop=? WHERE sku=? AND shop=?').run(input.newShop, sku, shop)
       if (shop !== input.newShop) db.prepare("INSERT OR IGNORE INTO sku_listings (sku,shop,status,recorded_at,source_run,deleted) VALUES (?,?,'已删除',?,'',1)").run(sku, shop, at)
       db.prepare('UPDATE sku_products SET title=?,url=?,updated_at=? WHERE sku=?').run(input.title, input.url, at, sku)
       db.prepare("INSERT INTO sku_events (sku,shop,action,data,at) VALUES (?,?,'edit',?,?)").run(sku, shop, JSON.stringify({ ...input, at }), at)

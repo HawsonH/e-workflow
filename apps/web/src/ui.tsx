@@ -231,7 +231,7 @@ inputs:
   cards: { label: 候选卡片数量, type: number, min: 1, max: 500, step: 1, default: 25 }
 `
 
-export const ALI1688_PRICE_MATCH_TEMPLATE = `name: 1688 识图比价
+export const ALI1688_PRICE_MATCH_TEMPLATE = `name: 1688 识图算成本
 inputs:
   clean: { label: 图片清洗运行 ID }
   cards: { label: 候选卡片数量, type: number, min: 1, max: 500, step: 1, default: 30 }

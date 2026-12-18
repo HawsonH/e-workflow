@@ -336,7 +336,7 @@ function NewTask({ onCancel, onCreate }: { onCancel: () => void; onCreate: (name
           识图比价
         </button>
         <button role="tab" aria-selected={type === 'ali1688PriceMatch'} onClick={() => setType('ali1688PriceMatch')}>
-          1688 识图比价
+          1688 识图算成本
         </button>
         <button role="tab" aria-selected={type === 'ali1688Image'} onClick={() => setType('ali1688Image')}>
           1688 识图搜索

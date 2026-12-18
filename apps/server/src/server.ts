@@ -19,7 +19,7 @@ import { discardThumbnails, readAnnotate, readDecisions, submitDecision, request
 import { createPaths, ensureDirs, type Paths, SAFE_NAME, safeFile } from './paths'
 import { Scheduler } from './scheduler'
 import { parseTask } from './schema'
-import { SheetError } from './sheet-runner'
+import { extractTerms, SheetError } from './sheet-runner'
 import { describeColumns, previewTerms } from './sheet-info'
 import { listSheetRows } from './sheet-images-runner'
 import { ImageLibrary } from './images'
@@ -29,7 +29,7 @@ import { kindOf, TaskLibrary } from './tasks'
 import { HttpError } from './util'
 import { parseWorkflow, WorkflowLibrary } from './workflow'
 import { toView, WorkflowEngine } from './workflow-runner'
-import { workflowPreflight } from './workflow-preflight'
+import { check1688Profile, workflowPreflight } from './workflow-preflight'
 import { MAX_XLSX_BYTES } from './xlsx'
 import { XlsxImageIndex } from './xlsx-images'
 
@@ -112,6 +112,7 @@ function textList(raw: unknown, what: string, max: number): string[] {
 }
 
 export async function createApp(root: string, o: { concurrency?: number; logger?: boolean } = {}): Promise<App> {
+  const startingWorkflows = new Set<string>()
   const paths = createPaths(root)
   ensureDirs(paths)
   const store = new Store(paths.db)
@@ -241,8 +242,21 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
       throw e
     }
   })
+  app.post<{ Body: { file?: unknown; sheet?: unknown; columns?: unknown } }>('/api/sheets/terms', async (req) => {
+    const b = req.body ?? {}
+    if (typeof b.file !== 'string' || typeof b.sheet !== 'string' || b.sheet === '') throw new HttpError(400, 'file 和 sheet 是必填的')
+    const columns = textList(b.columns, 'columns', 10)
+    if (!columns.length) throw new HttpError(400, '还没有选择取词的列')
+    try {
+      const { terms } = extractTerms(sheets.rows(b.file, b.sheet), { file: b.file, sheet: b.sheet, columns, where: {}, separator: '；', dedupe: true })
+      return { terms }
+    } catch (e) {
+      if (e instanceof SheetError) throw new HttpError(422, e.message)
+      throw e
+    }
+  })
   // The data rows of one worksheet (name, cost text, whether a picture resolves), for the "which rows to test" picker.
-  app.get<{ Params: { file: string }; Querystring: { sheet?: string; name?: string; cost?: string; image?: string } }>(
+  app.get<{ Params: { file: string }; Querystring: { sheet?: string; name?: string; cost?: string; image?: string; imageOnly?: string } }>(
     '/api/sheets/:file/rows',
     async (req) => {
       const { sheet } = req.query
@@ -255,12 +269,13 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
       const nameColumn = req.query.name || guess(['产品名称', '名称', '商品名称'])
       const costColumn = req.query.cost || guess(['售价', '价格', '进货价', '成本价'])
       const imageColumn = req.query.image || guess(['产品图片', '图片', '商品图片'])
-      if (!nameColumn || !costColumn || !imageColumn) {
+      const imageOnly = req.query.imageOnly === '1'
+      if (!imageColumn || (!imageOnly && (!nameColumn || !costColumn))) {
         throw new HttpError(422, `分表“${sheet}”猜不出名称/价格/图片列，请在输入里指定 nameColumn/costColumn/imageColumn`)
       }
       const index = new XlsxImageIndex(buf, wb)
       try {
-        const { rows: listed, truncated } = listSheetRows(wb, index, sheet, nameColumn, costColumn, imageColumn)
+        const { rows: listed, truncated } = listSheetRows(wb, index, sheet, nameColumn ?? imageColumn, costColumn ?? imageColumn, imageColumn, imageOnly)
         return { file: req.params.file, sheet, nameColumn, costColumn, imageColumn, rows: listed, truncated }
       } catch (e) {
         if (e instanceof SheetError) throw new HttpError(422, e.message)
@@ -308,6 +323,10 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
 
   /* ---- login status: every known ERP site plus any other saved login, for the "登录状态" page ---- */
   app.get('/api/logins', async () => ({ sites: listLogins(paths) }))
+  app.get('/api/logins/ali1688', async () => {
+    const reason = await check1688Profile(paths, { profile: 'ali1688', baseUrl: 'https://www.1688.com/' })
+    return { authenticated: reason === null, reason }
+  })
 
   app.get<{ Querystring: { q?: string; shop?: string } }>('/api/skus', async (req) => manager.sku.list(String(req.query.q ?? '').slice(0, 200), String(req.query.shop ?? '').slice(0, 200)))
   app.get<{ Params: { sku: string }; Querystring: { shop?: string } }>('/api/skus/:sku/history', async (req) => manager.sku.history(req.params.sku, String(req.query.shop ?? '')))
@@ -432,7 +451,9 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
       if (v !== 'approved' && v !== 'skipped') throw new HttpError(400, `decisions.${k} must be "approved" or "skipped"`)
       decisions[k] = v
     }
-    const state = submitReview(manager.filesOf(req.params.id), decisions)
+    let state
+    try { state = submitReview(manager.filesOf(req.params.id), decisions) }
+    catch (e) { throw new HttpError(400, e instanceof Error ? e.message : String(e)) }
     if (!state) throw new HttpError(404, 'this run has no pending review')
     return state
   })
@@ -557,7 +578,10 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
     async (req, reply) => {
       const b = req.body ?? {}
       if (typeof b.file !== 'string') throw new HttpError(400, 'file is required')
-      const problems = await workflowPreflight(library.load(b.file), tasks, paths)
+      if (startingWorkflows.has(b.file)) throw new HttpError(409, '该工作流正在启动，请稍候')
+      startingWorkflows.add(b.file)
+      try {
+      const problems = await workflowPreflight(library.load(b.file), tasks, paths, (p, spec) => manager.checkProfile(spec.profile, () => check1688Profile(p, spec)))
       if (problems.length) throw new HttpError(409, '启动前登录自检未通过：' + problems.map((p) => p.site + '：' + p.reason).join('；') + '。请在“登录状态”中登录后关闭登录窗口，再重新运行。')
       const run = workflows.start(b.file, {
         trigger: 'manual',
@@ -567,6 +591,9 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
         inputs: inputsOf(b.inputs),
       })
       return reply.code(202).send(run)
+      } finally {
+        startingWorkflows.delete(b.file)
+      }
     },
   )
   app.get<{ Params: { id: string } }>('/api/workflow-runs/:id', async (req) => toView(wfRunOr404(req.params.id)))

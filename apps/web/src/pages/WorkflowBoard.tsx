@@ -68,11 +68,16 @@ export function styleEdge(e: FlowEdge, upstream?: NodeStatus): FlowEdge {
  *  it writes the input's default through `face.onInput`, same as any other field. A field bound to an
  *  upstream result (not something a person types here) and a field whose `of` parent has no value yet are
  *  both left off the face; the side panel still shows and lets you clear them. */
-function NodeControls({ face, values, node }: { face: NodeFace; values: Record<string, string>; node: string }) {
+function NodeControls({ face, values, node, task }: { face: NodeFace; values: Record<string, string>; node: string; task: string }) {
   const resolved = useMemo(() => resolvedValues(values, face.params), [values, face.params])
   const env = usePickEnv(face.infos, resolved)
   const set = (name: string, dropDependents: boolean) => (text: string) => face.onInput(name, text, dropDependents)
-  const shown = visibleInputs(face.infos, face.all, values, resolved)
+  let infos = face.infos
+  if (task === 'ozon-seller-reprice.yaml' && (resolved.scope || face.all.find((i) => i.name === 'scope')?.default) === '选取一些') {
+    const count = face.all.find((i) => i.name === 'maxItems')
+    if (count && !infos.some((i) => i.name === 'maxItems')) infos = [...infos, count]
+  }
+  const shown = visibleInputs(infos, face.all, values, resolved)
   return (
     <div className="wf-node-ctl nodrag nowheel nopan" data-node={node}>
       {shown.map((info) => {
@@ -169,7 +174,7 @@ function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
           {outputs.length > 8 && <button className="wf-port-more nodrag" onClick={() => setShowOutputs(!showOutputs)}>{showOutputs ? '收起' : '更多输出'}</button>}
         </div>
       </div>
-      {hasFace && <NodeControls face={expanded ? { ...face, infos: face.all } : face} values={data.inputs} node={id} />}
+      {hasFace && <NodeControls face={expanded ? { ...face, infos: face.all } : face} values={data.inputs} node={id} task={data.task} />}
       {face && face.all.length > face.infos.length && <button className="wf-node-more nodrag" onClick={() => setExpanded(!expanded)}>{expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}{expanded ? '收起参数' : '更多参数'}</button>}
     </div>
   )

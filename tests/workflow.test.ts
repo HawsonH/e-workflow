@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp, type App } from '../apps/server/src/server'
-import { decide, edgeFires, overallStatus, type NodeState, type NodeStatus } from '../apps/server/src/workflow-runner'
+import { decide, edgeFires, failureMessage, overallStatus, toView, type NodeState, type NodeStatus } from '../apps/server/src/workflow-runner'
 import { parseWorkflow, type Workflow } from '../apps/server/src/workflow'
 import { startFixture, type Fixture } from './fixture-server'
 import { buildXlsx } from './xlsx-fixture'
@@ -120,6 +120,14 @@ describe('scheduling rules', () => {
     expect(overallStatus(handled, nodes, false)).toBe('succeeded')
     expect(overallStatus(plain, nodes, true)).toBe('cancelled')
   })
+
+  it('shows node failure reasons and upgrades historical generic errors', () => {
+    const node: NodeState = { id: 'reprice', task: 'order-reprice.yaml', status: 'failed', run_id: null, items: 0, errors: 1, error: '浏览器启动失败', started_at: null, finished_at: null, inputs: {}, output: null, review: null }
+    expect(failureMessage([node])).toBe('节点 order-reprice：浏览器启动失败')
+    expect(failureMessage([{ ...node, error: null }])).toContain('未提供具体原因')
+    const old = { error: 'node reprice failed', nodes: JSON.stringify([node]), definition: JSON.stringify(parsed(wf(['reprice'], []))), options: null }
+    expect(toView(old as Parameters<typeof toView>[0]).error).toBe('节点 order-reprice：浏览器启动失败')
+  })
 })
 
 /* ---------- end to end against the local fixture site ---------- */
@@ -230,6 +238,52 @@ afterAll(async () => {
 const node = (id: string, task: string) => ({ id, task, x: 0, y: 0 })
 
 describe('workflow api', () => {
+  it('shares concurrent profile preflight checks', async () => {
+    let checks = 0
+    let finish!: (value: string | null) => void
+    const pending = new Promise<string | null>((resolve) => { finish = resolve })
+    const first = app.manager.checkProfile('preflight-test', () => { checks++; return pending })
+    const second = app.manager.checkProfile('preflight-test', () => { checks++; return Promise.resolve(null) })
+    await Promise.resolve()
+    expect(checks).toBe(1)
+    finish('登录已失效')
+    expect(await Promise.all([first, second])).toEqual(['登录已失效', '登录已失效'])
+    expect(app.manager.profileInUse('preflight-test')).toBe(false)
+  })
+  it('queues jobs sharing a persistent browser profile without blocking other profiles', async () => {
+    for (const [name, profile] of [['profile-a', 'shared-test'], ['profile-b', 'shared-test'], ['profile-c', 'other-test']]) {
+      writeFileSync(join(root, 'tasks', name + '.yaml'), `name: ${name}\nozonImage: { image: '${fixture.url}/sample.jpg', profile: ${profile}, headless: true, baseUrl: '${fixture.url}' }`)
+    }
+    const first = app.manager.enqueue({ file: 'profile-a.yaml', trigger: 'manual' })
+    const second = app.manager.enqueue({ file: 'profile-b.yaml', trigger: 'manual' })
+    const third = app.manager.enqueue({ file: 'profile-c.yaml', trigger: 'manual' })
+    try {
+      expect(app.store.getRun(first.id)?.status).toBe('running')
+      expect(app.store.getRun(second.id)?.status).toBe('queued')
+      expect(app.store.getRun(third.id)?.status).toBe('running')
+    } finally {
+      for (const run of [first, second, third]) { const state = app.store.getRun(run.id); if (state?.status === 'running' || state?.status === 'queued') app.manager.cancel(run.id) }
+      for (let i = 0; i < 100 && [first, second, third].some((run) => ['running', 'queued'].includes(app.store.getRun(run.id)?.status ?? '')); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }, 20000)
+  it('runs independent workflows at the same time', async () => {
+    await put('parallel-a.json', { name: 'parallel A', nodes: [node('a', 'slow.yaml')], edges: [] })
+    await put('parallel-b.json', { name: 'parallel B', nodes: [node('b', 'slow.yaml')], edges: [] })
+    const first = (await start('parallel-a.json')).json
+    const second = (await start('parallel-b.json')).json
+    try {
+      let bothRunning = false
+      for (let i = 0; i < 50; i++) {
+        const [a, b] = await Promise.all([api('/api/workflow-runs/' + first.id), api('/api/workflow-runs/' + second.id)])
+        if (byId(a.json).a.status === 'running' && byId(b.json).b.status === 'running') { bothRunning = true; break }
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      expect(bothRunning).toBe(true)
+    } finally {
+      await Promise.all([api('/api/workflow-runs/' + first.id + '/cancel', { method: 'POST' }), api('/api/workflow-runs/' + second.id + '/cancel', { method: 'POST' })])
+      await Promise.all([finished(first.id, 10000), finished(second.id, 10000)])
+    }
+  }, 20000)
   it('stops before ERP when every duplicate SKU is skipped', async () => {
     app.manager.sku.record('prior', [{ sku: '123', shop: 'shop A', status: '已上架' }])
     writeFileSync(join(root, 'tasks', 'sku-check.yaml'), readFileSync(join(process.cwd(), 'tasks', 'sku-check.yaml')))
@@ -442,7 +496,7 @@ describe('workflow runs', () => {
     await put('unhandled.json', { name: 'unhandled', nodes: [node('t', 'bad.yaml'), node('next', 'ok.yaml')], edges: [{ from: 't', to: 'next' }] })
     const run = await finished((await start('unhandled.json')).json.id)
     expect(run.status).toBe('failed')
-    expect(run.error).toMatch(/node t failed/)
+    expect(run.error).toContain(byId(run).t.error)
     expect(byId(run).next.status).toBe('skipped')
   })
 
@@ -715,7 +769,7 @@ describe('rerunning one node of a finished run', () => {
     await put('rr-fail.json', { name: 'rr-fail', nodes: [node('t', 'bad.yaml')], edges: [] })
     const first = await run('rr-fail.json')
     expect(first.status).toBe('failed')
-    expect(first.error).toMatch(/node t failed/)
+    expect(first.error).toContain(byId(first).t.error)
 
     // Fix the task itself: a rerun runs the task file as it is now.
     const fixed = `

@@ -184,6 +184,7 @@ export function setParamDefault(specs: InputSpecs, name: string, text: string): 
       else spec.default = text
     } else if (spec.default !== undefined && !(n in kept) && spec.default !== NO_WAREHOUSE && spec.pick !== 'column') {
       if (spec.pick === 'rows') spec.default = formatRowsValue('all')
+      else if (spec.pick === 'terms') spec.default = 'all'
       else delete spec.default
     }
     next[n] = spec

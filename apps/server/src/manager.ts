@@ -55,6 +55,14 @@ interface Job {
   inputs: Record<string, string>
   controller: AbortController
   skuSource?: string
+  profile: string | null
+}
+
+/** Persistent Chromium profiles cannot be opened by two contexts at the same time. */
+function persistentProfile(task: Task): string | null {
+  return task.ozon?.profile ?? task.ozonImage?.profile ?? task.pluginCall?.profile ?? task.priceMatch?.profile ??
+    task.ali1688PriceMatch?.profile ?? task.ali1688Image?.profile ?? task.ali1688Detail?.profile ??
+    task.ozonSeller?.profile ?? task.lotmiOrders?.profile ?? null
 }
 
 /** One shared Chromium per mode, started on first use and closed when the last user leaves. */
@@ -131,6 +139,8 @@ export class Manager {
   private pages = new Map<string, Page>()
   private sessions = new Map<string, Session>()
   private sessionSaves = new Map<string, Promise<void>>()
+  private profileChecks = new Map<string, Promise<string | null>>()
+  private openingProfiles = new Set<string>()
   private stopping = false
   private sweeper: NodeJS.Timeout
   readonly sku: SkuDatabase
@@ -158,9 +168,12 @@ export class Manager {
     if (this.stopping) throw new HttpError(503, 'server is shutting down')
     const task = this.tasks.load(o.file)
     let inputs: Record<string, string>
+    let profile: string | null
     try {
       // Resolve now so a missing value is refused here instead of producing a failed run.
-      inputs = prepareTask(task, o.inputs).inputs
+      const prepared = prepareTask(task, o.inputs)
+      inputs = prepared.inputs
+      profile = persistentProfile(prepared.task)
     } catch (e) {
       if (e instanceof InputError) throw new HttpError(422, e.message)
       throw e
@@ -176,7 +189,7 @@ export class Manager {
       options: { maxPages: o.maxPages, maxItems: o.maxItems, inputs },
     })
     this.filesOf(id).init()
-    this.queue.push({ id, file: o.file, task, headless, maxPages: o.maxPages, maxItems: o.maxItems, inputs, skuSource: o.skuSource, controller: new AbortController() })
+    this.queue.push({ id, file: o.file, task, headless, maxPages: o.maxPages, maxItems: o.maxItems, inputs, profile, skuSource: o.skuSource, controller: new AbortController() })
     this.emitRun(id)
     this.pump()
     return this.store.getRun(id) as RunRow
@@ -193,11 +206,14 @@ export class Manager {
     const task = this.tasks.load(row.task_file)
     const opts = row.options ? (JSON.parse(row.options) as { maxPages?: number; maxItems?: number; inputs?: Record<string, string> }) : {}
     let inputs: Record<string, string>
+    let profile: string | null
     try {
       // The values this run started with. Inputs added to the task since then use their defaults.
       // Inputs removed from the task since then are dropped, and ones added since use their defaults.
       const kept = Object.fromEntries(Object.entries(opts.inputs ?? {}).filter(([k]) => Object.hasOwn(task.inputs, k)))
-      inputs = prepareTask(task, kept).inputs
+      const prepared = prepareTask(task, kept)
+      inputs = prepared.inputs
+      profile = persistentProfile(prepared.task)
     } catch (e) {
       if (e instanceof InputError) throw new HttpError(422, e.message)
       throw e
@@ -211,6 +227,7 @@ export class Manager {
       maxPages: opts.maxPages,
       maxItems: opts.maxItems,
       inputs,
+      profile,
       controller: new AbortController(),
     })
     this.emitRun(id)
@@ -247,9 +264,28 @@ export class Manager {
     return this.queue.some((j) => j.file === file) || [...this.active.values()].some((j) => j.file === file)
   }
 
+  profileInUse(profile: string): boolean {
+    return this.profileChecks.has(profile) || this.openingProfiles.has(profile) || [...this.active.values()].some((job) => job.profile === profile) || [...this.sessions.values()].some((session) => !session.browser && session.profile === profile)
+  }
+
+  async checkProfile(profile: string, check: () => Promise<string | null>): Promise<string | null> {
+    const runningCheck = this.profileChecks.get(profile)
+    if (runningCheck) return runningCheck
+    if (this.profileInUse(profile)) return null
+    const pending = Promise.resolve().then(check)
+    this.profileChecks.set(profile, pending)
+    try { return await pending } finally { this.profileChecks.delete(profile); this.pump() }
+  }
+
   private pump(): void {
     while (!this.stopping && this.active.size < this.concurrency && this.queue.length > 0) {
-      const job = this.queue.shift() as Job
+      const occupied = new Set([...this.active.values()].map((job) => job.profile).filter((p): p is string => p !== null))
+      for (const profile of this.profileChecks.keys()) occupied.add(profile)
+      for (const profile of this.openingProfiles) occupied.add(profile)
+      for (const session of this.sessions.values()) if (!session.browser && session.profile) occupied.add(session.profile)
+      const index = this.queue.findIndex((candidate) => !candidate.profile || !occupied.has(candidate.profile))
+      if (index < 0) return
+      const [job] = this.queue.splice(index, 1)
       this.active.set(job.id, job)
       void this.execute(job).finally(() => {
         this.active.delete(job.id)
@@ -288,7 +324,7 @@ export class Manager {
     }
     try {
       if (job.task.lotmiOrders) {
-        final = await runLotmiOrders(job.task, { files, paths: this.paths, signal: job.controller.signal, inputs: job.inputs, onEvent, onPage: (p) => { if (p) this.pages.set(job.id, p); else this.pages.delete(job.id); this.events.emit('page', job.id) } })
+        final = await runLotmiOrders(job.task, { files, paths: this.paths, skuDb: this.sku, signal: job.controller.signal, inputs: job.inputs, onEvent, onPage: (p) => { if (p) this.pages.set(job.id, p); else this.pages.delete(job.id); this.events.emit('page', job.id) } })
       } else if (job.task.orderCost) {
         final = await runOrderCost(job.task, { files, paths: this.paths, signal: job.controller.signal, inputs: job.inputs, onEvent })
       } else if (job.task.skuCheck) {
@@ -408,6 +444,7 @@ export class Manager {
         final = await runOzonSellerTask(job.task, {
           files,
           paths: this.paths,
+          skuDb: this.sku,
           signal: job.controller.signal,
           inputs: job.inputs,
           onEvent,
@@ -487,7 +524,7 @@ export class Manager {
    *  "实时画面" shows. Other task kinds stay watch-only (their pages are not meant to be driven live). */
   isInteractiveJob(id: string): boolean {
     const task = this.active.get(id)?.task
-    return task?.ozonSeller !== undefined || task?.lotmiOrders !== undefined
+    return task?.ozonSeller !== undefined || task?.lotmiOrders !== undefined || task?.ali1688PriceMatch !== undefined
   }
 
   /* --------------------------------------------------------- sessions */
@@ -543,16 +580,21 @@ export class Manager {
   async openPersistentLogin(profile: string, url: string): Promise<Session> {
     if (!SAFE_NAME.test(profile)) throw new HttpError(400, 'invalid profile name')
     if (this.sessions.size >= MAX_SESSIONS) throw new HttpError(409, '打开的登录会话过多')
-    const context = await launchPersistentBrowserContext({ userDataDir: join(this.paths.extProfiles, profile), headless: false })
+    if (this.profileInUse(profile)) throw new HttpError(409, '该登录配置正在使用，请等待运行结束或关闭已有登录窗口')
+    this.openingProfiles.add(profile)
+    let context: BrowserContext
+    try { context = await launchPersistentBrowserContext({ userDataDir: join(this.paths.extProfiles, profile), headless: false }) }
+    catch (e) { this.openingProfiles.delete(profile); this.pump(); throw e }
     try {
       const page = context.pages()[0] ?? await context.newPage()
       const id = 's-' + Math.random().toString(36).slice(2, 8)
       const session: Session = { id, url, profile, createdAt: new Date().toISOString(), lastUsed: Date.now(), savedAt: null, saveError: null, browser: null, context, page }
       this.sessions.set(id, session)
-      context.on('close', () => { this.sessions.delete(id) })
+      this.openingProfiles.delete(profile)
+      context.on('close', () => { this.sessions.delete(id); this.pump() })
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => undefined)
       return session
-    } catch (e) { await context.close().catch(() => undefined); throw e }
+    } catch (e) { this.openingProfiles.delete(profile); await context.close().catch(() => undefined); this.pump(); throw e }
   }
 
   async saveSession(id: string, profile: string): Promise<string> {

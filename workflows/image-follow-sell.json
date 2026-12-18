@@ -1,0 +1,162 @@
+{
+  "name": "【图片跟卖】实拍图搜索同款或类似商品跟卖",
+  "inputs": {
+    "book": {
+      "label": "表格文件",
+      "pick": "workbook"
+    },
+    "tab": {
+      "label": "分表",
+      "pick": "worksheet",
+      "of": "book"
+    },
+    "shop": {
+      "default": "Hiiot",
+      "label": "上架店铺（登录毛子ERP后自动读取）",
+      "pick": "shop"
+    },
+    "warehouse": {
+      "default": "平台OGL 模式",
+      "label": "仓库（所选店铺名下的仓库）",
+      "pick": "warehouse",
+      "of": "shop"
+    },
+    "priceFactor": {
+      "default": "2",
+      "label": "售价 = 原售价 x 这个倍数",
+      "type": "number",
+      "min": 0.01,
+      "max": 1000
+    },
+    "strikeFactor": {
+      "default": "3",
+      "label": "划线价 = 原售价 x 这个倍数（要比售价的倍数大）",
+      "type": "number",
+      "min": 0.01,
+      "max": 1000
+    },
+    "listedWithinDays": {
+      "default": "30",
+      "label": "最近上架天数（0=不限）",
+      "description": "只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选",
+      "type": "number",
+      "min": 0,
+      "max": 3650,
+      "step": 1
+    },
+    "finalButton": {
+      "default": "确定上架到Ozon",
+      "label": "最后点的按钮：确定上架到Ozon = 真正上架；取 消 = 只演练不提交",
+      "type": "choice",
+      "options": [
+        "确定上架到Ozon",
+        "取 消"
+      ]
+    },
+    "imageCol": {
+      "label": "图片列",
+      "pick": "column",
+      "of": "tab"
+    },
+    "rows": {
+      "default": "all",
+      "label": "要搜索的行",
+      "pick": "rows",
+      "of": "tab"
+    },
+    "maxPerImage": {
+      "default": "5",
+      "label": "每张图片最多跟卖商品数",
+      "type": "number",
+      "min": 1,
+      "max": 500,
+      "step": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "terms",
+      "task": "sheet-select-images.yaml",
+      "join": "all",
+      "inputs": {
+        "book": "{{input.book}}",
+        "tab": "{{input.tab}}",
+        "imageCol": "{{input.imageCol}}",
+        "rows": "{{input.rows}}"
+      },
+      "x": -65,
+      "y": 74
+    },
+    {
+      "id": "ozon",
+      "task": "ozon-image-pick-review.yaml",
+      "join": "all",
+      "inputs": {
+        "rows": "{{terms.first.rowsFile}}",
+        "listedWithinDays": "{{input.listedWithinDays}}",
+        "maxPerImage": "{{input.maxPerImage}}"
+      },
+      "x": 340,
+      "y": 100
+    },
+    {
+      "id": "sku_check",
+      "task": "sku-check.yaml",
+      "join": "all",
+      "inputs": {
+        "source": "{{ozon.runId}}",
+        "shop": "{{input.shop}}"
+      },
+      "x": 640,
+      "y": 100
+    },
+    {
+      "id": "erp",
+      "task": "maozi-batch-list.yaml",
+      "join": "all",
+      "inputs": {
+        "shop": "{{input.shop}}",
+        "warehouse": "{{input.warehouse}}",
+        "priceFactor": "{{input.priceFactor}}",
+        "strikeFactor": "{{input.strikeFactor}}",
+        "sku": "{{sku_check.all.sku}}",
+        "finalButton": "{{input.finalButton}}"
+      },
+      "x": 940,
+      "y": 100
+    },
+    {
+      "id": "sku_record",
+      "task": "sku-record.yaml",
+      "join": "all",
+      "inputs": {
+        "listing": "{{erp.runId}}",
+        "source": "{{sku_check.runId}}"
+      },
+      "x": 1240,
+      "y": 100
+    }
+  ],
+  "edges": [
+    {
+      "from": "terms",
+      "to": "ozon",
+      "when": "success"
+    },
+    {
+      "from": "ozon",
+      "to": "sku_check",
+      "when": "success"
+    },
+    {
+      "from": "sku_check",
+      "to": "erp",
+      "when": "success"
+    },
+    {
+      "from": "erp",
+      "to": "sku_record",
+      "when": "always"
+    }
+  ]
+}

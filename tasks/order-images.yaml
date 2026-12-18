@@ -1,0 +1,6 @@
+name: 订单商品图片准备
+inputs:
+  source: { label: 订单采集运行 ID }
+orderCost:
+  source: "${input.source}"
+  prepare: true

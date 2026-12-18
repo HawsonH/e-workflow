@@ -214,6 +214,11 @@ afterAll(async () => {
 })
 
 describe('spreadsheet files api', () => {
+  it('lists every deduplicated keyword from the selected columns', async () => {
+    const res = await api('/api/sheets/terms', { method: 'POST', body: JSON.stringify({ file: '词表.xlsx', sheet: '另一张', columns: ['核心俄语热搜词', '长尾俄语搜索词'] }) })
+    expect(res.status).toBe(200)
+    expect(res.json.terms).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
   it('lists files and the worksheets of one', async () => {
     expect((await api('/api/sheets')).json.map((s: { file: string }) => s.file)).toEqual(['词表.xlsx'])
     expect((await api(`/api/sheets/${encodeURIComponent('词表.xlsx')}/worksheets`)).json.worksheets).toEqual(['说明', '主表', '另一张'])
@@ -272,6 +277,17 @@ describe('spreadsheet files api', () => {
 })
 
 describe('running a sheet task', () => {
+  it('passes only selected keywords and rejects selections not in the current sheet', async () => {
+    const content = TERMS.replace('name: terms', 'name: selected').replace('sheet:', 'sheet:\n  selectedTerms: "${input.selected}"').replace('inputs:', 'inputs:\n  selected: { default: all }')
+    writeFileSync(join(root, 'tasks', 'selected.yaml'), content)
+    const run = async (selected: string) => finishedRun((await startRun({ file: 'selected.yaml', inputs: { tab: '另一张', selected } })).json.id)
+    const chosen = await run(JSON.stringify(['c', 'a']))
+    expect(chosen.status).toBe('succeeded')
+    expect((await itemsOf(chosen.id))[0]).toMatchObject({ terms: 'a；c', count: 2 })
+    expect((await run('all')).status).toBe('succeeded')
+    expect((await run('[]')).error).toContain('至少选择一个关键词')
+    expect((await run('["不存在"]')).error).toContain('不在当前表格列中')
+  })
   it('writes one item holding the ；-joined terms, without a browser', async () => {
     const missing = await startRun({ file: 'terms.yaml' })
     expect(missing.status).toBe(422)

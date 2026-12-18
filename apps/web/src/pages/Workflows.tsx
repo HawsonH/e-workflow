@@ -21,6 +21,11 @@ export function WorkflowsPage({ go, toast, arg: file, refreshRuns }: Shared) {
   const [list, setList] = useState<WorkflowInfo[]>([])
   const [listed, setListed] = useState(false)
   const [tasks, setTasks] = useState<TaskInfo[]>([])
+  const [allRuns, setAllRuns] = useState<WorkflowRun[]>([])
+  const [retainedRuns, setRetainedRuns] = useState<string[]>(() => {
+    try { const ids: unknown = JSON.parse(recall('webspider.openWorkflowRuns') ?? '[]'); return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [] } catch { return [] }
+  })
+  const [openRun, setOpenRun] = useState<{ file: string; id: string; request: number } | null>(null)
   const [creating, setCreating] = useState(false)
   const [leftOpen, setLeftOpen] = useState(() => recall(WF_LEFT_OPEN_KEY) !== '0')
   const dirtyRef = useRef(false)
@@ -38,6 +43,15 @@ export function WorkflowsPage({ go, toast, arg: file, refreshRuns }: Shared) {
     void reload()
     api.tasks().then(setTasks).catch(() => undefined)
   }, [reload])
+  const reloadActive = useCallback(() => {
+    api.workflowRuns(undefined, 200).then((runs) => {
+      setAllRuns(runs)
+      setRetainedRuns((old) => [...new Set([...old, ...runs.filter((run) => isActive(run.status)).map((run) => run.id)])])
+    }).catch(() => undefined)
+  }, [])
+  useEffect(() => { remember('webspider.openWorkflowRuns', JSON.stringify(retainedRuns)) }, [retainedRuns])
+  useEffect(reloadActive, [reloadActive])
+  useEvents({ onWorkflow: reloadActive, onReconnect: reloadActive })
 
   // Coming back with no workflow chosen reopens the one that was open last; a file that is gone is forgotten.
   useEffect(() => {
@@ -53,6 +67,7 @@ export function WorkflowsPage({ go, toast, arg: file, refreshRuns }: Shared) {
   }, [listed, list, file])
 
   const leave = () => !dirtyRef.current || window.confirm(SWITCH_WARNING)
+  const visibleRuns = allRuns.filter((run) => isActive(run.status))
 
   const create = async (base: string) => {
     const f = `${base}.json`
@@ -88,6 +103,14 @@ export function WorkflowsPage({ go, toast, arg: file, refreshRuns }: Shared) {
       <div className="content flush">
         <div className={`split${leftOpen || file === null ? '' : ' collapsed'}`}>
           <div className="side" hidden={!leftOpen && file !== null}>
+            {visibleRuns.length > 0 && <div className="wf-active-list">
+              <div className="wf-active-heading">工作流运行 <span>{visibleRuns.length}</span></div>
+              {visibleRuns.map((run) => <button key={run.id} className="wf-active-run" onClick={() => { if (run.workflow_file !== file && !leave()) return; setOpenRun((prev) => ({ file: run.workflow_file, id: run.id, request: (prev?.request ?? 0) + 1 })); if (run.workflow_file !== file) go('workflows', run.workflow_file) }}>
+                <span className={`wf-active-dot ${run.status}`} />
+                <span className="wf-active-name">{run.workflow_name}<small>{fmtTime(run.created_at)}</small></span>
+                <StatusTag status={run.status} />
+              </button>)}
+            </div>}
             {list.length === 0 && <div className="empty">还没有工作流，点击“新建工作流”。</div>}
             {list.map((w) => (
               <button
@@ -113,6 +136,10 @@ export function WorkflowsPage({ go, toast, arg: file, refreshRuns }: Shared) {
                 toast={toast}
                 refreshRuns={refreshRuns}
                 onChanged={() => void reload()}
+                openRunId={openRun?.file === file ? openRun.id : null}
+                openRunRequest={openRun?.file === file ? openRun.request : 0}
+                onExitRun={(id) => setRetainedRuns((old) => old.filter((item) => item !== id))}
+                onStartedRun={(run) => { setAllRuns((old) => [run, ...old.filter((item) => item.id !== run.id)]); setRetainedRuns((old) => [...new Set([...old, run.id])]) }}
               />
             </ReactFlowProvider>
           )}
@@ -165,9 +192,13 @@ interface CanvasProps {
   toast: Shared['toast']
   refreshRuns: Shared['refreshRuns']
   onChanged: () => void
+  openRunId: string | null
+  openRunRequest: number
+  onExitRun: (id: string) => void
+  onStartedRun: (run: WorkflowRun) => void
 }
 
-function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: CanvasProps) {
+function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged, openRunId, openRunRequest, onExitRun, onStartedRun }: CanvasProps) {
   const { fitView } = useReactFlow<FlowNode, FlowEdge>()
   const [loaded, setLoaded] = useState(false)
   const [loadErrors, setLoadErrors] = useState<string[] | null>(null)
@@ -183,6 +214,8 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
   const [reviewNode, setReviewNode] = useState<string | null>(null)
   const [rightOpen, setRightOpen] = useState(() => recall(WF_RIGHT_OPEN_KEY) !== '0')
   const [taskSearch, setTaskSearch] = useState('')
+  const [starting, setStarting] = useState(false)
+  const startLock = useRef(false)
   const [selectedBinding, setSelectedBinding] = useState<string | null>(null)
   const seq = useRef(0)
 
@@ -190,7 +223,7 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
     let alive = true
     void (async () => {
       try {
-        const [r, rs] = await Promise.all([api.workflow(file), api.workflowRuns(file)])
+        const [r, rs] = await Promise.all([api.workflow(file), api.workflowRuns(file, 200)])
         if (!alive) return
         const flow = toFlow(r.workflow)
         setName(r.workflow.name)
@@ -199,8 +232,9 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
         setEdges(flow.edges)
         setSaved(JSON.stringify(fromFlow(r.workflow.name, r.workflow.inputs ?? {}, flow.nodes, flow.edges)))
         setRuns(rs)
-        const live = rs.find((x) => isActive(x.status))
-        if (live) setViewId(live.id)
+        const remembered = recall(`webspider.workflowView.${file}`)
+        const selected = rs.find((x) => x.id === openRunId) ?? (remembered ? rs.find((x) => x.id === remembered) : undefined) ?? (remembered === 'edit' ? undefined : rs.find((x) => isActive(x.status)))
+        if (selected) setViewId(selected.id)
         setLoaded(true)
       } catch (e) {
         if (alive) setLoadErrors(e instanceof ApiError && e.details?.length ? [e.message, ...e.details] : [errorText(e)])
@@ -211,10 +245,13 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
     }
   }, [file])
 
+  useEffect(() => { if (openRunId) { setViewId(openRunId); setViewSel(null) } }, [openRunId, openRunRequest])
+  useEffect(() => { if (loaded) remember(`webspider.workflowView.${file}`, viewId ?? 'edit') }, [file, loaded, viewId])
+
   const reloadRuns = useCallback(async () => {
     const mine = ++seq.current
     try {
-      const rs = await api.workflowRuns(file)
+      const rs = await api.workflowRuns(file, 200)
       if (mine === seq.current) setRuns(rs)
     } catch {
       // The next event or reconnect refreshes again.
@@ -382,7 +419,10 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
   }
 
   const start = async () => {
-    if (dirty && !(await save())) return
+    if (startLock.current) return
+    startLock.current = true
+    setStarting(true)
+    try {
     // Launch right away with whatever is already set on the node faces and the workflow's own defaults.
     // A required input with no default yet is a reason to stop, not a dialog: point at the node to fix instead.
     const missing = missingStartInputs(params)
@@ -390,12 +430,18 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
       toast(`还没有默认值：${missing.map((i) => i.name).join('、')}。在左侧“工作流的输入”里补上默认值再运行`, true)
       return
     }
+    if (dirty && !(await save())) return
     await launch({})
+    } finally {
+      startLock.current = false
+      setStarting(false)
+    }
   }
 
   const launch = async (inputs: Record<string, string>) => {
     try {
       const r = await api.startWorkflowRun({ file, inputs })
+      onStartedRun(r)
       seq.current++
       setRuns((rs) => [r, ...rs.filter((x) => x.id !== r.id)])
       setViewId(r.id)
@@ -429,6 +475,7 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
   const rerun = async (run: WorkflowRun, node: string, downstream: boolean) => {
     try {
       const r = await api.rerunWorkflowNode(run.id, node, downstream)
+      onStartedRun(r)
       seq.current++
       setRuns((rs) => rs.map((x) => (x.id === r.id ? r : x)))
       setViewId(r.id)
@@ -527,8 +574,8 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
                 <Square size={14} /> 取消运行
               </button>
             )}
-            <button className="btn" onClick={() => setViewId(null)}>
-              <Pencil size={15} /> 返回编辑
+            <button className="btn" onClick={() => { if (!running) onExitRun(viewRun.id); setViewId(null); setViewSel(null) }}>
+              <Pencil size={15} /> {running ? '返回编辑' : '退出运行视图'}
             </button>
             <button className="btn" onClick={() => setHistoryOpen(true)}>
               <History size={15} /> 历史运行
@@ -564,8 +611,8 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
               <History size={15} /> 历史运行
               {runs.some((r) => isActive(r.status)) && <span className="tag warn">进行中</span>}
             </button>
-          <button className="btn primary" onClick={() => void start()} disabled={errors.length > 0}>
-              <Play size={15} /> 运行
+          <button className="btn primary" onClick={() => void start()} disabled={starting || errors.length > 0}>
+              <Play size={15} /> {starting ? '正在启动…' : '运行'}
             </button>
             <button className="btn icon" onClick={toggleRight} title={rightOpen ? '收起侧栏' : '展开侧栏'} aria-label={rightOpen ? '收起侧栏' : '展开侧栏'}>
               <PanelRight size={15} />
@@ -761,11 +808,11 @@ function Canvas({ file, tasks, dirtyRef, go, toast, refreshRuns, onChanged }: Ca
       </div>
 
       {viewRun ? (
-        viewRun.error && (
+        viewRun.error ? (
           <div className="problems">
             <div>{viewRun.error}</div>
           </div>
-        )
+        ) : !running ? <div className="wf-complete-notice" role="status">{viewRun.status === 'succeeded' ? '运行已完成，节点结果会保留在画布上。' : '运行已结束，节点结果会保留在画布上。'} 点击“退出运行视图”返回编辑。</div> : null
       ) : (
         <div className={`problems${errors.length > 0 ? '' : warnings.length > 0 ? ' warn' : ' good'}`}>
           {problems.length === 0 ? <div>可以运行</div> : problems.map((p, i) => <div key={i}>{p}</div>)}

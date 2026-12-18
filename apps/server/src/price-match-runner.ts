@@ -90,7 +90,7 @@ export function writeAnnotate(files: RunFiles, state: AnnotateState): void {
 export function annotationBrief(files: RunFiles): ReviewBrief | null {
   const state = readAnnotate(files)
   if (!state || state.stage !== 'running') return null
-  const pending = state.rows.filter((r) => r.status === 'ready').length
+  const pending = state.rows.filter((r) => r.status === 'ready' || (state.platform === '1688' && r.status === 'searching' && !!r.error)).length
   if (pending === 0) return null
   return { pending, total: state.totalRows ?? state.rows.length, deadline: null, kind: 'annotate' }
 }
@@ -103,7 +103,7 @@ export interface Decision {
   decidedAt: string
   quotes?: Record<string, Quote>
 }
-export interface Quote { price: string; shipping: string }
+export interface Quote { price: string; shipping: string; selected?: boolean }
 
 export interface DecisionsFile {
   decisions: Record<string, Decision>
@@ -141,7 +141,7 @@ export function saveQuotes(files: RunFiles, rowKey: string, quotes: Record<strin
   if (data.finish || data.decisions[rowKey]) return '这一行已结束，不能修改'
   const known = new Set(row.candidates.map((c) => c.id))
   for (const [id, q] of Object.entries(quotes)) {
-    if (!known.has(id) || !q || typeof q.price !== 'string' || typeof q.shipping !== 'string' || q.price.length > 30 || q.shipping.length > 30) return '报价数据无效'
+    if (!known.has(id) || !q || typeof q.price !== 'string' || typeof q.shipping !== 'string' || q.price.length > 30 || q.shipping.length > 30 || (q.selected !== undefined && typeof q.selected !== 'boolean')) return '报价数据无效'
   }
   data.drafts ??= {}
   data.drafts[rowKey] = quotes
@@ -169,7 +169,7 @@ export function submitDecision(files: RunFiles, rowKey: string, verdict: Verdict
     quotes = {}
     for (const id of new Set(cardIds)) {
       const q = existing.drafts?.[rowKey]?.[id]
-      if (!q || !q.price.trim()) continue
+      if (!q || q.selected === false || !q.price.trim()) continue
       const price = Number(q.price), shipping = Number(q.shipping)
       if (!Number.isFinite(price) || price <= 0 || !q.shipping.trim() || !Number.isFinite(shipping) || shipping < 0) return '请填写有效商品价和分摊运费'
       quotes[id] = q
@@ -246,7 +246,7 @@ export interface SheetImagesRow {
   rotation: number
 }
 
-export function loadRows(rowsFile: string, paths: Paths): SheetImagesRow[] {
+export function loadRows(rowsFile: string, paths: Paths, allowMissingImages = false): SheetImagesRow[] {
   if (!isAbsolute(rowsFile)) throw new Error('rows 必须是绝对路径')
   if (!isInside(paths.runs, rowsFile)) throw new Error('rows 必须位于 runs 目录之内')
   if (!existsSync(rowsFile)) throw new Error(`rows 文件不存在: ${rowsFile}`)
@@ -258,7 +258,7 @@ export function loadRows(rowsFile: string, paths: Paths): SheetImagesRow[] {
     if (!isAbsolute(image) || !isInside(paths.runs, image)) {
       throw new Error(`行里的图片路径越界: ${image}`)
     }
-    if (!existsSync(image)) throw new Error(`行里的图片文件不存在: ${image}`)
+    if (!allowMissingImages && !existsSync(image)) throw new Error(`行里的图片文件不存在: ${image}`)
     rows.push({
       sheet: String(item.sheet ?? ''),
       row: Number(item.row ?? 0),
@@ -647,6 +647,8 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
     const ranked = topBySales(picked)
     const prices = picked.map((c) => c.price).filter((p): p is number => p !== null)
     const st = priceStats(prices, annotateState.params.outlierFactor, annotateState.params.warnRatio)
+    const missingSales = picked.filter((c) => c.sales === null || !Number.isFinite(c.sales)).length
+    const warnings = [...st.warnings, ...(missingSales ? [`${missingSales} 个同款缺少月销量，无法完整排序销量前三`] : [])]
     const toCny = (n: number | null) => (n === null ? null : Math.round(n * annotateState.params.rubToCny * 100) / 100)
     const links = picked.map((c) => c.url).filter((u): u is string => !!u)
     return {
@@ -662,8 +664,8 @@ export async function runPriceMatchTask(task: Task, opts: PriceMatchRunOptions):
       '同款商品明细': JSON.stringify(picked.map((c) => ({ SKU: c.id, '价格₽': c.price, 月销量: c.sales, 跟卖人数: c.sellerCount ?? null, 上架时间: c.listedAt ?? null, 链接: c.url }))),
       '平均价¥': toCny(st.mean) ?? '',
       '同款价格₽': prices.join(' / '),
-      '提示': st.warnings.join('；'),
-      '状态': '已核算',
+      '提示': warnings.join('；'),
+      '状态': missingSales ? '数据不完整' : '已核算',
       '同款链接': links.join(' / '),
     }
   }

@@ -14,6 +14,24 @@ const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 describe('SKU database', () => {
+  it('claims and records each price stage independently per shop', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sku-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const store = new Store(paths.db); const db = new SkuDatabase(store)
+    try {
+      expect(db.claimStage('123', 'A', 'initial', 'run1', { title: '产品' })).toBe(true)
+      expect(db.claimStage('123', 'A', 'initial', 'run2')).toBe(false)
+      expect(db.list('123', '')[0]).toMatchObject({ initial_stage: 'pending' })
+      db.completeStage('123', 'A', 'initial', 'run1', { newMax: 10 })
+      expect(db.stage('123', 'A', 'initial')).toBe('done')
+      expect(db.claimStage('123', 'A', 'initial', 'run2')).toBe(false)
+      expect(db.claimStage('123', 'B', 'initial', 'run2')).toBe(true)
+      expect(db.claimStage('123', 'A', 'order', 'run3')).toBe(true)
+      db.releaseStage('123', 'A', 'order', 'run3')
+      expect(db.stage('123', 'A', 'order')).toBeNull()
+      expect(db.history('123', 'A')).toHaveLength(1)
+    } finally { store.close() }
+  })
   it('imports only confirmed listings, preserves tombstones and saves edit history', () => {
     const root = mkdtempSync(join(tmpdir(), 'sku-')); roots.push(root)
     const paths = createPaths(root); ensureDirs(paths)

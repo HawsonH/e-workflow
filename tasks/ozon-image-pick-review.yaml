@@ -1,0 +1,30 @@
+name: Ozon 图片选品（复核后收藏）
+description: 按表格行逐图搜索，使用 Ozon 选品规则筛选并复核收藏。
+inputs:
+  rows: { label: 图片行清单 }
+  listedWithinDays: { label: 最近上架天数（0=不限）, type: number, min: 0, max: 3650, step: 1, default: "30" }
+  maxPerImage: { label: 每张图片最多跟卖商品数, type: number, min: 1, max: 500, step: 1, default: "5" }
+ozon:
+  plugin: maozi
+  terms: image
+  imageRows: "${input.rows}"
+  maxPerImage: "${input.maxPerImage}"
+  extension: extensions/maozi-plugin-3.5.1
+  profile: ozon-edge
+  # 工作台专用俄罗斯出口，和表格跟卖选品保持一致。
+  proxy: http://127.0.0.1:17897
+  erpLogin: maozierp
+  rules:
+    newBadge: true
+    monthlySalesMin: 200
+    listedWithinDays: "${input.listedWithinDays}"
+  review: true
+  favorite: true
+  limits:
+    maxCardsPerTerm: 60
+    scrollTimes: 3
+    scrollDelay: 500
+    widgetTimeout: 20000
+    reviewTimeout: 1800000
+limits:
+  timeout: 30000

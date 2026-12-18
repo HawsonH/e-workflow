@@ -159,14 +159,18 @@ export class XlsxImageIndex {
   }
 
   /** The floating picture, if any, anchored at this zero-based row on this sheet, in this or an adjoining column. */
-  atRow(sheetName: string, row: number, col: number): CellImage | null {
+  atRow(sheetName: string, row: number, col: number, strictColumn = false): CellImage | null {
     const anchors = this.anchorsBySheet.get(sheetName)
     const rels = this.drawingRelsBySheet.get(sheetName)
     if (!anchors || !rels) return null
-    const hit = anchors.find((a) => a.row === row && a.col === col) ?? anchors.find((a) => a.row === row)
+    const hit = anchors.find((a) => a.row === row && a.col === col) ?? (strictColumn ? undefined : anchors.find((a) => a.row === row))
     if (!hit?.rId) return null
     const part = rels.get(hit.rId)
     return part ? { part, rotation: hit.rotation } : null
+  }
+
+  lastRow(sheetName: string, col: number): number {
+    return Math.max(-1, ...(this.anchorsBySheet.get(sheetName) ?? []).filter((a) => a.col === col).map((a) => a.row))
   }
 
   /** Raw bytes of a media part, read and decompressed lazily (only when a matched row is actually exported). */

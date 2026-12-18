@@ -5,6 +5,7 @@ import { errorText, Tip } from '../ui'
 import { bookOf, isRef, sheetOf, useSheetFiles, valueOf, WorkbookSelect, WorksheetSelect, type SheetsState } from './SheetPicker'
 import { NO_WAREHOUSE } from './workflowGraph'
 import { formatRowsValue, parseRowsValue } from './rowsValue'
+import { MAX_INPUT_LENGTH } from '../../../server/src/bindings'
 
 export { NO_WAREHOUSE }
 
@@ -282,6 +283,55 @@ function ColumnsPick({ info, value, all, values, env, onChange }: { info: InputI
   )
 }
 
+function TermsPick({ info, value, all, values, onChange }: { info: InputInfo; value: string; all: InputInfo[]; values: Record<string, string>; onChange: (v: string) => void }) {
+  const parent = all.find((i) => i.name === info.of)
+  const book = bookOf(info, all, values)
+  const sheet = sheetOf(info, all, values)
+  const columnsText = valueOf(parent?.name, all, values)
+  const key = JSON.stringify([book, sheet, columnsText])
+  const [result, setResult] = useState<{ key: string; terms: string[]; error: string | null } | null>(null)
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState('')
+  useEffect(() => {
+    let columns: unknown
+    try { columns = JSON.parse(columnsText) } catch { columns = null }
+    if (!book || !sheet || isRef(book) || isRef(sheet) || !Array.isArray(columns) || !columns.length || !columns.every((c) => typeof c === 'string')) return
+    let active = true
+    api.sheetTerms({ file: book, sheet, columns }).then(
+      (r) => { if (active) setResult({ key, terms: r.terms, error: null }) },
+      (e) => { if (active) setResult({ key, terms: [], error: errorText(e) }) },
+    )
+    return () => { active = false }
+  }, [key, book, sheet, columnsText])
+  if (!book || !sheet || !columnsText) return <span className="muted">先选择表格、分表和取词列</span>
+  if (columnsText === '[]') return <span className="muted">先选择取词列</span>
+  if (!result || result.key !== key) return <span className="muted">读取关键词…</span>
+  if (result.error) return <span className="bad-text">{result.error}</span>
+  let picked: string[] = []
+  if (value !== 'all') {
+    try { const parsed: unknown = JSON.parse(value); if (Array.isArray(parsed)) picked = parsed.filter((v): v is string => typeof v === 'string') } catch { /* invalid input */ }
+  }
+  const allSelected = value === 'all' || value === ''
+  const selected = new Set(picked)
+  const shown = result.terms.filter((term) => term.toLowerCase().includes(query.trim().toLowerCase()))
+  const visible = shown.slice(0, 300)
+  const choose = (terms: string[]) => onChange(JSON.stringify(terms))
+  return <div className="wf-rows-pick">
+    <div className="wf-rows-toolbar">
+      <button type="button" className="btn sm" onClick={() => onChange('all')}>全部关键词</button>
+      <button type="button" className="btn sm" onClick={() => choose([])}>清空</button>
+      <input className="field sm" aria-label="搜索关键词" placeholder="搜索关键词" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <input className="field sm" style={{ width: 56 }} aria-label="前 N 个关键词" placeholder="N" value={limit} onChange={(e) => setLimit(e.target.value)} />
+      <button type="button" className="btn sm" disabled={!Number.isInteger(Number(limit)) || Number(limit) <= 0} onClick={() => choose(result.terms.slice(0, Number(limit)))}>前 N 个</button>
+      <span className="muted">已选 {allSelected ? result.terms.length : selected.size} / {result.terms.length} 个</span>
+    </div>
+    {!allSelected && picked.length === 0 && <span className="bad-text">至少选择一个关键词</span>}
+    {!allSelected && value.length > MAX_INPUT_LENGTH && <span className="bad-text">所选关键词过多，请减少选择，或改用全部关键词</span>}
+    {shown.length > visible.length && <span className="muted">显示前 {visible.length} 个匹配项，可通过搜索缩小范围</span>}
+    <div className="wf-rows-list">{visible.map((term) => <label className="check-row" key={term}><input type="checkbox" checked={allSelected || selected.has(term)} onChange={() => { const next = new Set(allSelected ? result.terms : selected); if (next.has(term)) next.delete(term); else next.add(term); choose([...next]) }} /><span>{term}</span></label>)}</div>
+  </div>
+}
+
 const COLUMN_LETTER = /^[A-Za-z]{1,2}$/
 /** Header names whose column a `column` pick tags "推荐" for, matched loosely against the field it's for. */
 const COLUMN_HINTS: Record<string, RegExp> = {
@@ -400,12 +450,12 @@ function FiltersPick({ info, value, all, values, env, onChange }: { info: InputI
 const ROWS_LIST_MAX = 220
 
 /** The data rows of a worksheet, read only once "指定行" is picked. */
-function useRowsList(book: string, sheet: string, cols: { name?: string; cost?: string; image?: string }): {
+function useRowsList(book: string, sheet: string, cols: { name?: string; cost?: string; image?: string; imageOnly?: boolean }): {
   rows: SheetRowInfo[] | null
   truncated: boolean
   error: string | null
 } {
-  const key = `${book}\n${sheet}\n${cols.name ?? ''}\n${cols.cost ?? ''}\n${cols.image ?? ''}`
+  const key = `${book}\n${sheet}\n${cols.name ?? ''}\n${cols.cost ?? ''}\n${cols.image ?? ''}\n${cols.imageOnly ?? false}`
   const [res, setRes] = useState<{ key: string; rows: SheetRowInfo[] | null; truncated: boolean; error: string | null }>({
     key: '',
     rows: null,
@@ -448,9 +498,10 @@ function RowsPick({ info, all, values, env, onChange }: { info: InputInfo; all: 
     name: colValueOf(all, values, 'nameCol'),
     cost: colValueOf(all, values, 'costCol'),
     image: colValueOf(all, values, 'imageCol'),
+    imageOnly: !all.some((i) => i.name === 'nameCol' || i.name === 'costCol'),
   }
   const [mode, setMode] = useState<'all' | 'rows'>(picked === 'all' ? 'all' : 'rows')
-  const colsReady = cols.name !== undefined && cols.cost !== undefined && cols.image !== undefined
+  const colsReady = (cols.imageOnly || (cols.name !== undefined && cols.cost !== undefined)) && cols.image !== undefined
   const list = useRowsList(mode === 'rows' && colsReady ? book : '', mode === 'rows' && colsReady ? sheet : '', cols)
   const [limit, setLimit] = useState('')
   const setMany = (rows: number[]) => onChange(formatRowsValue(rows))
@@ -478,7 +529,7 @@ function RowsPick({ info, all, values, env, onChange }: { info: InputInfo; all: 
       </div>
       {mode === 'rows' && (
         <>
-          {!colsReady && <span className="muted">先选择名称列、进货价列、图片列</span>}
+          {!colsReady && <span className="muted">{cols.imageOnly ? '先选择图片列' : '先选择名称列、进货价列、图片列'}</span>}
           {colsReady && list.error && <span className="bad-text">{list.error}</span>}
           {colsReady && !list.error && list.rows === null && <span className="muted">读取行…</span>}
           {list.rows !== null && (
@@ -561,6 +612,8 @@ export function PickControl({
       return <FiltersPick info={info} value={value} all={all} values={values} env={env} onChange={onChange} />
     case 'rows':
       return <RowsPick info={info} all={all} values={values} env={env} onChange={onChange} />
+    case 'terms':
+      return <TermsPick info={info} value={valueOf(info.name, all, values)} all={all} values={values} onChange={onChange} />
     case 'shop':
       return <ShopSelect info={info} value={value} env={env} onChange={onChange} />
     case 'sellerShop':

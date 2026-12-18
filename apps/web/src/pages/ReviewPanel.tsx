@@ -94,6 +94,7 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
   const pendingShown = shown.filter((c) => c.decision === 'pending')
   const decidedShown = onlyPending ? [] : shown.filter((c) => c.decision !== 'pending')
   const pendingAll = candidates.filter((c) => c.decision === 'pending')
+  const hiddenPending = pendingAll.length - pendingShown.length
   // A decided candidate can no longer be ticked, so only count the ones still waiting.
   const ticked = pendingAll.filter((c) => sel.has(c.key))
   const tickedShown = pendingShown.filter((c) => sel.has(c.key))
@@ -136,10 +137,10 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
     setSel(next)
   }
 
-  const decide = async (list: ReviewCandidate[], d: 'approved' | 'skipped') => {
+  const decide = async (list: ReviewCandidate[], d: 'approved' | 'skipped', confirmSkipAll = false) => {
     if (list.length === 0) return
     if (d === 'approved' && list.length > CONFIRM_FAVORITES && !window.confirm(duplicate ? '确定继续上架所选重复商品？' : reprice ? `确定批准这 ${list.length} 个商品改价？确认后会逐个在 Ozon 卖家后台填写新价格并保存。` : `确定批准这 ${list.length} 个商品？确认后会在 Ozon 上逐个点击插件的收藏心形或商品采集按钮。`)) return
-    if (d === 'skipped' && list.length === pendingAll.length && list.length > 1 && !window.confirm(`确定跳过剩余全部 ${list.length} 个候选商品？`)) return
+    if (d === 'skipped' && confirmSkipAll && list.length > 1 && !window.confirm(`确定跳过剩余全部 ${list.length} 个候选商品？`)) return
     setBusy(true)
     try {
       apply(await api.submitReview(runId, Object.fromEntries(list.map((c) => [c.key, d]))))
@@ -172,9 +173,10 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
             {!decided && <input type="checkbox" checked={on} onChange={() => undefined} aria-label={`选择 ${c.sku}`} />}
           </td>
         )}
-        <td className="mono">{c.term}</td>
+        <td className="mono">{c.sourceImage && <img src={api.artifactUrl(runId, { kind: 'screenshots', name: c.sourceImage })} alt={`来源图片 ${c.term}`} style={{ width: 60, height: 60, objectFit: 'contain', display: 'block' }} />}{c.term}</td>
         <td className="mono">{c.sku}</td>
         <td title={c.title ?? ''} className="rv-title">
+          {c.imageUrl && <img src={c.imageUrl} alt="候选商品" referrerPolicy="no-referrer" style={{ width: 60, height: 60, objectFit: 'contain', display: 'block' }} />}
           {c.url ? (
             <a href={c.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
               {c.title ?? c.sku}
@@ -195,6 +197,7 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
   return (
     <div className="review">
       <div className="review-bar">
+        {state.maxPerImage && <span>每张图片最多批准 {state.maxPerImage} 个</span>}
         <input className="field" value={query} placeholder="搜索 SKU、标题、检索词" aria-label="搜索候选商品" onChange={(e) => setQuery(e.target.value)} />
         <select className="field" value={term} aria-label="按检索词筛选" onChange={(e) => setTerm(e.target.value)}>
           <option value="">全部检索词（{terms.length}）</option>
@@ -207,6 +210,7 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
         <label className="review-only">
           <input type="checkbox" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} /> 只看待决定
         </label>
+        {(q || term || onlyPending) && <button className="btn sm" onClick={() => { setQuery(''); setTerm(''); setOnlyPending(false) }}>清除筛选</button>}
         <span className="grow" />
         {left && <span className={`tag${left === '已超时' ? ' bad' : ' warn'}`} title="超时后未决定的商品按跳过处理">剩余 {left}</span>}
       </div>
@@ -230,7 +234,7 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
                     />
                   </th>
                 )}
-                <th>{reprice || duplicate ? '目标店铺' : '检索词'}</th>
+                <th>{reprice || duplicate ? '目标店铺' : state.maxPerImage ? '来源图片' : '检索词'}</th>
                 <th>SKU</th>
                 <th>商品</th>
                 {!reprice && !duplicate && <th className="num">月销量</th>}
@@ -250,7 +254,7 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
       {canDecide && pendingAll.length > 0 && (
         <div className="statusline review-foot">
           <span>
-            {pendingAll.length} 个待决定，已选 <b>{ticked.length}</b> 个。按住 Shift 点击可连选。
+            共 {pendingAll.length} 个待决定，当前显示 {pendingShown.length} 个{hiddenPending > 0 && <strong>，另有 {hiddenPending} 个被筛选隐藏</strong>}；已选 <b>{ticked.length}</b> 个。按住 Shift 点击可连选。
           </span>
           <span className="grow" />
           <button className="btn sm" disabled={busy || pendingShown.length === 0} onClick={invert}>
@@ -259,8 +263,8 @@ export function ReviewPanel({ runId, readOnly = false, onPending }: Props) {
           <button className="btn sm" disabled={busy || ticked.length === 0} onClick={() => setSel(new Set())}>
             清除选择
           </button>
-          <button className="btn sm danger" disabled={busy} onClick={() => void decide(pendingAll, 'skipped')} title="把剩下所有待决定的都跳过">
-            剩余全部跳过
+          <button className="btn sm danger" disabled={busy} onClick={() => void decide(pendingAll, 'skipped', true)} title="把剩下所有待决定的都跳过">
+            跳过全部待决定（{pendingAll.length}）
           </button>
           <button className="btn sm" disabled={busy || ticked.length === 0} onClick={() => void decide(ticked, 'skipped')}>
             <X size={13} /> 跳过所选

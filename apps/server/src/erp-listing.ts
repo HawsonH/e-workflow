@@ -302,7 +302,7 @@ async function confirmListed(
     const l = newest.get(sku)
     if (l) {
       const state = l.importStatus || `status ${l.status}`
-      out.set(sku, { status: l.errorMsg ? '上架失败' : '未确认', detail: `ERP 上架记录 #${l.id} 的状态是 ${state}${l.errorMsg ? `：${clip(l.errorMsg, 160)}` : ''}`, log: l })
+      out.set(sku, { status: l.errorMsg || l.importStatus === 'all_failed' ? '上架失败' : '未确认', detail: `ERP 上架记录 #${l.id} 的状态是 ${state}${l.errorMsg ? `：${clip(l.errorMsg, 160)}` : ''}`, log: l })
     } else {
       out.set(sku, { status: '未确认', detail: `点了确定，但 ${Math.round(o.timeout / 1000)} 秒内没有查到新的上架记录${lastError ? `（${clip(lastError, 80)}）` : ''}` })
     }

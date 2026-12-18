@@ -15,6 +15,7 @@ inputs:
   tab: { label: 分表, pick: worksheet, of: book }
   columns: { label: 取词的列, pick: columns, of: tab }
   filters: { label: 筛选条件, pick: filters, of: tab, default: "{}" }
+  selectedTerms: { label: 关键词, pick: terms, of: columns, default: all }
 
 sheet:
   file: "${input.book}"
@@ -22,3 +23,4 @@ sheet:
   columns: "${input.columns}"
   where: "${input.filters}"
   separator: "；"
+  selectedTerms: "${input.selectedTerms}"

@@ -235,6 +235,14 @@ describe('erpList: real listing', () => {
     expect(byStatus('1002')).toBe('未确认')
   })
 
+  it('reports all_failed as 上架失败 even without a parent error message', async () => {
+    fixture.erp.outcome = 'all_failed'
+    const { result, items, byStatus } = await run('1002')
+    expect(result.status).toBe('failed')
+    expect(byStatus('1002')).toBe('上架失败')
+    expect(String(items[0].detail)).toContain('all_failed')
+  })
+
   it('does not take an older record of the same SKU as proof', async () => {
     // The fake ERP already holds record 500 (all_imported) for 1001, made before this run.
     fixture.erp.outcome = 'silent'

@@ -1,0 +1,12 @@
+name: 出单商品改价
+inputs:
+  rows: { label: 出单算价运行 ID }
+  shop: { label: 店铺, pick: sellerShop }
+ozonSeller:
+  mode: order
+  rows: "${input.rows}"
+  shop: "${input.shop}"
+  approval: 人工确认
+  profile: ozon-seller-16
+  baseUrl: https://seller.lotmi-market.com
+  headless: false

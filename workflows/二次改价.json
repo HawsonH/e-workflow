@@ -1,16 +1,134 @@
 {
   "name": "【出单调价】首出订单商品核对成本与利润修正价格",
   "inputs": {
-    "shop": { "label": "店铺", "pick": "sellerShop", "default": "" },
-    "channel": { "label": "运费渠道", "type": "choice", "options": ["rFBS 邮政直邮", "rFBS OGL"], "default": "rFBS 邮政直邮" },
-    "margin": { "label": "应得毛利率", "type": "number", "min": 0, "max": 0.95, "default": "0.3" },
-    "commission": { "label": "佣金率", "type": "number", "min": 0, "max": 0.9, "default": "0.15" },
-    "damage": { "label": "货损率", "type": "number", "min": 0, "max": 0.9, "default": "0.07" }
+    "scope": {
+      "default": "单品测试",
+      "label": "执行范围",
+      "type": "choice",
+      "options": ["单品测试", "批量巡店"]
+    },
+    "shop": {
+      "default": "Hiiot 15",
+      "label": "店铺",
+      "pick": "sellerShop"
+    },
+    "channel": {
+      "default": "rFBS 邮政直邮",
+      "label": "运费渠道",
+      "type": "choice",
+      "options": [
+        "rFBS 邮政直邮",
+        "rFBS OGL"
+      ]
+    },
+    "margin": {
+      "default": "0.3",
+      "label": "应得毛利率",
+      "type": "number",
+      "min": 0,
+      "max": 0.95
+    },
+    "commission": {
+      "default": "0.15",
+      "label": "佣金率",
+      "type": "number",
+      "min": 0,
+      "max": 0.9
+    },
+    "damage": {
+      "default": "0.07",
+      "label": "货损率",
+      "type": "number",
+      "min": 0,
+      "max": 0.9
+    }
   },
   "nodes": [
-    { "id": "orders", "task": "lotmi-orders.yaml", "inputs": { "shop": "{{input.shop}}" }, "x": 40, "y": 100 },
-    { "id": "cost", "task": "order-cost-placeholder.yaml", "inputs": { "source": "{{orders.runId}}" }, "x": 390, "y": 100 },
-    { "id": "pricing", "task": "order-pricing.yaml", "inputs": { "rows": "{{cost.runId}}", "channel": "{{input.channel}}", "margin": "{{input.margin}}", "commission": "{{input.commission}}", "damage": "{{input.damage}}" }, "x": 740, "y": 100 }
+    {
+      "id": "orders",
+      "task": "lotmi-orders.yaml",
+      "join": "all",
+      "inputs": {
+        "shop": "{{input.shop}}",
+        "scope": "{{input.scope}}"
+      },
+      "x": 40,
+      "y": 100
+    },
+    {
+      "id": "images",
+      "task": "order-images.yaml",
+      "join": "all",
+      "inputs": {
+        "source": "{{orders.runId}}"
+      },
+      "x": 280,
+      "y": 100
+    },
+    {
+      "id": "match",
+      "task": "order-ali1688.yaml",
+      "join": "all",
+      "inputs": { "clean": "{{images.runId}}" },
+      "x": 520,
+      "y": 100
+    },
+    {
+      "id": "cost",
+      "task": "order-cost.yaml",
+      "join": "all",
+      "inputs": { "source": "{{orders.runId}}", "prepared": "{{images.runId}}", "match": "{{match.runId}}" },
+      "x": 760,
+      "y": 100
+    },
+    {
+      "id": "pricing",
+      "task": "order-pricing.yaml",
+      "join": "all",
+      "inputs": {
+        "rows": "{{cost.runId}}",
+        "channel": "{{input.channel}}",
+        "margin": "{{input.margin}}",
+        "commission": "{{input.commission}}",
+        "damage": "{{input.damage}}"
+      },
+      "x": 1000,
+      "y": 100
+    },
+    {
+      "id": "reprice",
+      "task": "order-reprice.yaml",
+      "join": "all",
+      "inputs": { "rows": "{{pricing.runId}}", "shop": "{{input.shop}}" },
+      "x": 1240,
+      "y": 100
+    }
   ],
-  "edges": [ { "from": "orders", "to": "cost" }, { "from": "cost", "to": "pricing" } ]
+  "edges": [
+    {
+      "from": "orders",
+      "to": "images",
+      "when": "success"
+    },
+    {
+      "from": "images",
+      "to": "match",
+      "when": "success"
+    },
+    {
+      "from": "match",
+      "to": "cost",
+      "when": "success"
+    },
+    {
+      "from": "cost",
+      "to": "pricing",
+      "when": "success"
+    },
+    {
+      "from": "pricing",
+      "to": "reprice",
+      "when": "success"
+    }
+  ]
 }

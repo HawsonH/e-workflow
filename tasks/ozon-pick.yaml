@@ -15,7 +15,7 @@ ozon:
   terms: "${input.terms}"
   separator: "；"
   # 项目内置插件：克隆/更新项目后无需修改本机绝对路径。
-  extension: "extensions/maozi-plugin-3.4.1"
+  extension: "extensions/maozi-plugin-3.5.1"
   profile: ozon-edge
   # 启动时把保存的毛子ERP登录态（profiles/maozierp.json）写进插件，免去在自动化窗口里手动登录。
   erpLogin: maozierp

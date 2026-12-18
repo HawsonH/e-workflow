@@ -120,6 +120,22 @@ async function waitForReadyRow(files: RunFiles, key: string, timeoutMs = 10_000)
 }
 
 describe('priceMatch: end to end with scripted annotation', () => {
+  it('marks the result incomplete when a selected match has no monthly sales', async () => {
+    const rowsFile = writeRows([{ sheet: 'S1', row: 2, name: '测试商品', cost: '1' }])
+    fixture.nextSearchCards.push('9001::+10%:0::1000:/sample.jpg')
+    const { resultPromise, files } = start(`
+  rows: "${rowsFile.replace(/\\/g, '/')}"
+`)
+    await waitForReadyRow(files, 'S1!2')
+    const row = readAnnotate(files)!.rows.find((r) => r.key === 'S1!2')!
+    expect(row.candidates[0].sales).toBeNull()
+    expect(submitDecision(files, 'S1!2', 'same', [row.candidates[0].id])).toBeNull()
+    expect((await resultPromise).status).toBe('succeeded')
+    const item = files.readItems()[0]
+    expect(item['状态']).toBe('数据不完整')
+    expect(item['提示']).toContain('1 个同款缺少月销量，无法完整排序销量前三')
+  }, 30_000)
+
   it('keeps round-1 cards regardless of sales, computes stats from the annotated cards, and writes the output row', async () => {
     const rowsFile = writeRows([{ sheet: 'S1', row: 2, name: '\u8d27\u54c1\u7532', cost: '\uffe5 19.9' }])
     // All three cards load before any scrolling, so all three are "round 1" and none is dropped for sales,

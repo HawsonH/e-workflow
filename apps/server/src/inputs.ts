@@ -64,7 +64,7 @@ const inputValue = z
  *   warehouse  a warehouse of the shop named by `of`
  *   sellerShop a shop of the logged-in seller.ozon.ru account (for ozonSeller tasks)
  */
-export const PICKS = ['workbook', 'worksheet', 'columns', 'column', 'filters', 'rows', 'shop', 'warehouse', 'sellerShop'] as const
+export const PICKS = ['workbook', 'worksheet', 'columns', 'column', 'filters', 'rows', 'terms', 'shop', 'warehouse', 'sellerShop'] as const
 export type Pick = (typeof PICKS)[number]
 
 /** The kind of input a `pick` needs in its `of`. Picks that are not listed take no `of`. */
@@ -74,6 +74,7 @@ export const PICK_OF: Partial<Record<Pick, Pick>> = {
   column: 'worksheet',
   filters: 'worksheet',
   rows: 'worksheet',
+  terms: 'columns',
   warehouse: 'shop',
 }
 

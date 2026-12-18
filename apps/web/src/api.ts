@@ -26,7 +26,7 @@ export interface InputInfo {
   step?: number
 }
 
-export type PickKind = 'workbook' | 'worksheet' | 'columns' | 'column' | 'filters' | 'rows' | 'shop' | 'warehouse' | 'sellerShop'
+export type PickKind = 'workbook' | 'worksheet' | 'columns' | 'column' | 'filters' | 'rows' | 'terms' | 'shop' | 'warehouse' | 'sellerShop'
 export type InputType = 'text' | 'number' | 'choice' | 'boolean' | 'image'
 
 export interface InputSpec {
@@ -173,6 +173,7 @@ export interface Profile {
 export interface SkuListing {
   sku: string; shop: string; title: string; url: string; price: string; strike_price: string
   status: string; recorded_at: string; source_run: string
+  initial_stage: string | null; order_stage: string | null
 }
 
 export interface LoginStatus {
@@ -291,6 +292,8 @@ export interface ReviewCandidate {
   listedAt: string | null
   reasons: string[]
   decision: 'pending' | 'approved' | 'skipped'
+  sourceImage?: string
+  imageUrl?: string | null
 }
 
 export interface ReviewState {
@@ -298,6 +301,7 @@ export interface ReviewState {
   candidates: ReviewCandidate[]
   updatedAt: string
   deadline?: string | null
+  maxPerImage?: number
   /** 'reprice' when this review belongs to an ozonSeller price change instead of an ozon favorite/collect. */
   action?: 'reprice' | 'skuDuplicate'
 }
@@ -349,7 +353,7 @@ export interface AnnotateDecision {
   decidedAt: string
   quotes?: Record<string, AnnotateQuote>
 }
-export interface AnnotateQuote { price: string; shipping: string }
+export interface AnnotateQuote { price: string; shipping: string; selected?: boolean }
 
 export interface AnnotateState {
   platform?: 'ozon' | '1688'
@@ -438,16 +442,18 @@ export const api = {
   sheets: () => call<SheetFile[]>('GET', '/api/sheets'),
   worksheets: (file: string) => call<{ file: string; worksheets: string[] }>('GET', `/api/sheets/${q(file)}/worksheets`),
   sheetColumns: (file: string, sheet: string) => call<SheetColumns>('GET', `/api/sheets/${q(file)}/columns?sheet=${q(sheet)}`),
-  sheetRows: (file: string, sheet: string, cols?: { name?: string; cost?: string; image?: string }) =>
+  sheetRows: (file: string, sheet: string, cols?: { name?: string; cost?: string; image?: string; imageOnly?: boolean }) =>
     call<SheetRows>(
       'GET',
       `/api/sheets/${q(file)}/rows?sheet=${q(sheet)}` +
         (cols?.name ? `&name=${q(cols.name)}` : '') +
         (cols?.cost ? `&cost=${q(cols.cost)}` : '') +
-        (cols?.image ? `&image=${q(cols.image)}` : ''),
+        (cols?.image ? `&image=${q(cols.image)}` : '') + (cols?.imageOnly ? '&imageOnly=1' : ''),
     ),
   sheetPreview: (o: { file: string; sheet: string; columns: string[]; where: Record<string, string[]> }) =>
     call<TermsPreview>('POST', '/api/sheets/preview', o),
+  sheetTerms: (o: { file: string; sheet: string; columns: string[] }) =>
+    call<{ terms: string[] }>('POST', '/api/sheets/terms', o),
   uploadSheet: (name: string, file: File) => upload<{ file: string; worksheets: string[] }>(`/api/sheets/${q(name)}`, file),
   deleteSheet: (file: string) => call<void>('DELETE', `/api/sheets/${q(file)}`),
 
@@ -513,6 +519,7 @@ export const api = {
 
   profiles: () => call<Profile[]>('GET', '/api/profiles'),
   logins: () => call<{ sites: LoginStatus[] }>('GET', '/api/logins'),
+  check1688Login: () => call<{ authenticated: boolean; reason: string | null }>('GET', '/api/logins/ali1688'),
   deleteProfile: (name: string) => call<void>('DELETE', `/api/profiles/${q(name)}`),
   sessions: () => call<SessionInfo[]>('GET', '/api/sessions'),
   open1688Login: () => call<SessionInfo>('POST', '/api/sessions/ali1688', {}),

@@ -2,6 +2,7 @@
   "name": "【上架调价】首比上架商品+公式+条件修改与填充价格",
   "inputs": {
     "shop": {
+      "default": "Hiiot 15",
       "label": "店铺",
       "pick": "sellerShop"
     },
@@ -15,20 +16,24 @@
       ]
     },
     "scope": {
-      "default": "选取一些",
+      "default": "单品测试",
       "label": "执行范围",
       "type": "choice",
       "options": [
+        "单品测试",
+        "批量巡店",
         "选取一些",
+        "全店一次",
         "轮询循环"
       ]
     },
     "maxItems": {
       "default": "10",
-      "label": "单轮最多处理商品数",
+      "label": "选取一些的商品数量（最多）",
       "type": "number",
       "min": 1,
-      "max": 500
+      "max": 500,
+      "step": 1
     }
   },
   "nodes": [

@@ -10,6 +10,8 @@ import type { RunEvent, RunResult } from './runner'
 import { loginDbe } from './dbe-plugin'
 import { type OzonSpec, type RawOzonSpec, settleOzon, type Task } from './schema'
 import { abortableSleep, errMsg } from './util'
+import { loadImage, uploadImage, resultUrl } from './ozon-image-runner'
+import { loadRows, rotateImage } from './price-match-runner'
 
 export interface OzonRunOptions {
   files: RunFiles
@@ -56,6 +58,9 @@ export interface ReviewCandidate {
   listedAt: string | null
   reasons: string[]
   decision: 'pending' | 'approved' | 'skipped'
+  sourceImage?: string
+  searchUrl?: string
+  imageUrl?: string | null
 }
 
 export interface ReviewState {
@@ -64,6 +69,7 @@ export interface ReviewState {
   updatedAt: string
   /** While awaiting: when undecided candidates are skipped. */
   deadline?: string | null
+  maxPerImage?: number
   /** Set by a non-ozon runner that borrows this review file, so the console can word its buttons correctly. */
   action?: 'reprice' | 'skuDuplicate'
 }
@@ -107,6 +113,14 @@ export function reviewBrief(files: RunFiles): ReviewBrief | null {
 export function submitReview(files: RunFiles, decisions: Record<string, 'approved' | 'skipped'>): ReviewState | null {
   const state = readReview(files)
   if (!state || state.status !== 'awaiting') return state
+  if (state.maxPerImage) {
+    const counts = new Map<string, number>()
+    for (const c of state.candidates) {
+      const decision = Object.hasOwn(decisions, c.key) ? decisions[c.key] : c.decision
+      if (decision === 'approved') counts.set(c.term, (counts.get(c.term) ?? 0) + 1)
+    }
+    if ([...counts.values()].some((n) => n > state.maxPerImage!)) throw new Error(`每张图片最多批准 ${state.maxPerImage} 个商品`)
+  }
   for (const c of state.candidates) {
     if (Object.hasOwn(decisions, c.key)) c.decision = decisions[c.key]
   }
@@ -470,7 +484,7 @@ async function collectCard(page: Page, cardSelector: string, sku: string, timeou
 
 /** Parses the date display formats currently emitted by the selection plugins, without guessing a timezone. */
 export function parseListedAt(value: string): Date | null {
-  const text = value.trim()
+  const text = value.trim().replace(/\s*[（(]\s*\d+\s*天\s*[）)]\s*$/, '')
   const iso = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(text)
   const dotted = /^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})$/.exec(text)
   if (!iso && !dotted) return null
@@ -505,6 +519,7 @@ async function favoriteCard(page: Page, cardSelector: string, sku: string): Prom
   const card = page.locator(cardSelector).filter({ has: page.locator(`[data-mz-widget="${sku}"]`) }).first()
   const heart = card.locator('img[src*="favorite" i]').first()
   if ((await heart.count()) === 0) return false
+  if (/filled/i.test((await heart.getAttribute('src')) ?? '')) return true
   await heart.hover()
   await heart.click()
   try {
@@ -520,6 +535,23 @@ async function favoriteCard(page: Page, cardSelector: string, sku: string): Prom
   } catch {
     return false
   }
+}
+
+/** Find an approved card as the live search list is rebuilt; Ozon may virtualize earlier rows. */
+async function revealFavoriteCard(page: Page, cardSelector: string, sku: string, steps: number, delay: number, signal: AbortSignal): Promise<boolean> {
+  for (let i = 0; i <= steps; i++) {
+    const card = page.locator(cardSelector).filter({ has: page.locator(`a[href*="-${sku}"]`) }).first()
+    if (await card.count()) {
+      await card.scrollIntoViewIfNeeded()
+      const heart = card.locator('img[src*="favorite" i]').first()
+      await heart.waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined)
+      if (await heart.count()) return true
+    }
+    if (i === steps) break
+    await page.evaluate(() => window.scrollBy(0, Math.max(window.innerHeight * 0.8, 600)))
+    await abortableSleep(delay, signal)
+  }
+  return false
 }
 
 /** Exported for a focused unit test; the task runner only calls this through the search loop below. */
@@ -637,7 +669,10 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
   const existing = files.readItems()
   const stats = { items: existing.length, errors: 0 }
 
-  const terms = splitTerms(specResolved.terms, specResolved.separator)
+  const imageRows = specResolved.imageRows ? loadRows(specResolved.imageRows, paths, true) : null
+  const maxPerImage = specResolved.maxPerImage === undefined ? undefined : Number(specResolved.maxPerImage)
+  if (imageRows && (!Number.isSafeInteger(maxPerImage) || maxPerImage! < 1 || maxPerImage! > 500)) throw new Error('每张图片的商品数量必须是 1 到 500 的整数')
+  const terms = imageRows ? imageRows.map((row) => `${row.sheet} 第 ${row.row} 行`) : splitTerms(specResolved.terms, specResolved.separator)
   if (terms.length === 0) {
     log('warn', '没有检索词，没有写出结果')
     files.finalizeCsv()
@@ -706,16 +741,30 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
     checkAbort()
   }
 
-  const review: ReviewState = { status: 'collecting', candidates: [], updatedAt: new Date().toISOString() }
+  const review: ReviewState = { status: 'collecting', candidates: [], updatedAt: new Date().toISOString(), ...(imageRows ? { maxPerImage } : {}) }
   writeReview(files, review)
 
   let cancelled = false
   let failure: string | undefined
   try {
-    for (const term of terms) {
+    for (const [termIndex, term] of terms.entries()) {
       checkAbort()
+      try {
       await politeDelay()
-      const searchUrl = searchUrlFor(specResolved.searchUrl, term)
+      let searchUrl = searchUrlFor(specResolved.searchUrl, term)
+      let sourceImage: string | undefined
+      if (imageRows) {
+        const row = imageRows[termIndex]
+        const image = await loadImage(row.image, task.limits.timeout)
+        await page.goto(new URL(specResolved.searchUrl).origin, { waitUntil: 'domcontentloaded' })
+        await waitOutAntibot(page, log, specResolved.limits.antibotTimeout, signal)
+        const rotated = await rotateImage(page, image.bytes.toString('base64'), image.mime, row.rotation)
+        const uploaded = await uploadImage(page, rotated.base64, rotated.mime, task.limits.timeout)
+        searchUrl = resultUrl(new URL(specResolved.searchUrl).origin, uploaded.imageId, 'score')
+        const name = `source-${termIndex + 1}.jpg`
+        writeFileSync(files.artifactPath('screenshots', name), Buffer.from(rotated.base64, 'base64'))
+        sourceImage = name
+      }
       log('info', `检索 "${term}"`)
       await page.goto(searchUrl, { waitUntil: 'domcontentloaded' })
       for (let attempt = 0; ; attempt++) {
@@ -773,6 +822,7 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
             listedAt: card.listedAt ?? null,
             reasons,
             decision: 'pending',
+            ...(imageRows ? { sourceImage, searchUrl, imageUrl: card.imageUrl } : {}),
           })
         } else {
           let favorited = false
@@ -783,6 +833,7 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
           } else if (specResolved.collect) {
             collected = await doCollect(card.sku, term)
           }
+          if ((specResolved.favorite && !favorited && !card.alreadyFavorited) || (specResolved.collect && !collected)) continue
           files.appendItem({
             term,
             sku: card.sku,
@@ -802,6 +853,11 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
           stats.items++
           progress(stats.items, stats.errors)
         }
+      }
+      } catch (e) {
+        if (!imageRows || signal.aborted || errMsg(e) === '__cancelled__') throw e
+        stats.errors++
+        log('warn', `${term} 图片搜索失败：${firstLine(errMsg(e))}`)
       }
     }
 
@@ -830,23 +886,33 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
         await abortableSleep(2000, signal)
       }
 
+      const processedSkus = new Set<string>()
       for (const c of review.candidates) {
         checkAbort()
         if (c.decision !== 'approved') continue
+        if (imageRows && processedSkus.has(c.sku)) continue
+        try {
         let favorited = false
         let collected = false
         if (specResolved.favorite || specResolved.collect) {
           await politeDelay()
-          await page.goto(searchUrlFor(specResolved.searchUrl, c.term), { waitUntil: 'domcontentloaded' })
+          await page.goto(c.searchUrl ?? searchUrlFor(specResolved.searchUrl, c.term), { waitUntil: 'domcontentloaded' })
           await waitOutAntibot(page, log, specResolved.limits.antibotTimeout, signal)
-          await waitFor(page)
+          if (specResolved.collect) await waitFor(page)
+          else await revealFavoriteCard(page, specResolved.card, c.sku, Math.max(12, specResolved.limits.scrollTimes * 8), specResolved.limits.scrollDelay, signal)
           checkAbort()
           if (specResolved.collect) collected = await doCollect(c.sku, c.term)
           else {
             favorited = await favoriteCard(page, specResolved.card, c.sku)
-            if (!favorited) log('warn', `收藏失败: ${c.term} / SKU ${c.sku}`)
+            if (!favorited) {
+              const vip = await page.getByText(/VIP专属功能|VIP 专属功能|会员已过期|请先开通/i).first().isVisible().catch(() => false)
+              log('warn', `收藏失败: ${c.term} / SKU ${c.sku}${vip ? '；插件提示会员已过期或功能需要 VIP' : ''}`)
+              await page.screenshot({ path: files.artifactPath('screenshots', `favorite-failed-${c.sku}.png`) }).catch(() => undefined)
+            }
           }
         }
+        if ((specResolved.favorite && !favorited) || (specResolved.collect && !collected)) continue
+        processedSkus.add(c.sku)
         files.appendItem({
           term: c.term,
           sku: c.sku,
@@ -860,17 +926,28 @@ export async function runOzonTask(task: Task, opts: OzonRunOptions): Promise<Run
           favorited,
           collected,
           reviewed: true,
+          ...(imageRows ? { sourceRows: review.candidates.filter((other) => other.sku === c.sku && other.decision === 'approved').map((other) => other.term).join('；') } : {}),
           _key: c.key,
           _scrapedAt: new Date().toISOString(),
         })
         stats.items++
         progress(stats.items, stats.errors)
+        } catch (e) {
+          if (!imageRows || signal.aborted || errMsg(e) === '__cancelled__') throw e
+          stats.errors++
+          log('warn', `${c.term} / SKU ${c.sku} 收藏失败：${firstLine(errMsg(e))}`)
+        }
       }
       review.status = 'done'
       writeReview(files, review)
     } else if (specResolved.review) {
       review.status = 'done'
       writeReview(files, review)
+    }
+    if (imageRows && stats.items === 0) {
+      failure = '没有可上架的商品：没有复核通过且收藏成功的候选商品'
+      log('warn', failure)
+      stats.errors++
     }
   } catch (e) {
     if (errMsg(e) === '__cancelled__' || signal.aborted) {

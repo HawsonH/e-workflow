@@ -8,6 +8,7 @@ import { LoginDialog } from './LoginDialog'
 import { goToLogin } from './loginStatus'
 import { ReviewPanel } from './ReviewPanel'
 import { Dialog } from '../ui'
+import { loadStandaloneReviews } from './standaloneReviews'
 
 const POLL_MS = 4000
 
@@ -52,6 +53,7 @@ function itemsFrom(runs: WorkflowRun[]): PendingItem[] {
  *  here so this is the one place to check for anything that needs a human. */
 export function PendingPage({ go, toast }: Shared) {
   const [runs, setRuns] = useState<WorkflowRun[] | null>(null)
+  const [standalone, setStandalone] = useState<PendingItem[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [loginProfile, setLoginProfile] = useState<string | null>(null)
@@ -59,10 +61,15 @@ export function PendingPage({ go, toast }: Shared) {
   const [reviewItem, setReviewItem] = useState<PendingItem | null>(null)
 
   const load = useCallback(() => {
-    api
-      .workflowRuns(undefined, 200)
-      .then((r) => {
+    Promise.all([api.workflowRuns(undefined, 200), loadStandaloneReviews()])
+      .then(([r, reviews]) => {
         setRuns(r)
+        setStandalone(reviews.map(({ run, state }) => ({
+          workflowRunId: run.id, workflowName: run.task_name, nodeId: run.task_name, task: run.task_file,
+          runId: run.id, kind: state.action === 'skuDuplicate' ? 'skuDuplicate' : 'review',
+          pending: state.candidates.filter((candidate) => candidate.decision === 'pending').length,
+          total: state.candidates.length, deadline: state.deadline ?? null, createdAt: run.created_at,
+        })))
         setErr(null)
       })
       .catch((e) => setErr(errorText(e)))
@@ -81,7 +88,7 @@ export function PendingPage({ go, toast }: Shared) {
   if (err) return <div className="problems">{err}</div>
   if (runs === null) return <div className="empty">加载中…</div>
 
-  const items = itemsFrom(runs).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const items = [...itemsFrom(runs), ...standalone].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   const annotate = items.filter((i) => i.kind === 'annotate')
   const review = items.filter((i) => i.kind === 'review')
   const duplicates = items.filter((i) => i.kind === 'skuDuplicate')
@@ -101,7 +108,7 @@ export function PendingPage({ go, toast }: Shared) {
       <div className="content" style={{ flexDirection: 'column', gap: 16, padding: 16, overflow: 'auto' }}>
         {items.length + logins.length === 0 && (
           <div className="empty">
-            没有工作流在等人工操作。"识图比价"节点等你标注同款、"Ozon 选品"节点等你复核候选商品时，会出现在这里。
+            没有任务在等人工操作。需要标注或复核的任务会出现在这里。
           </div>
         )}
         {logins.length > 0 && <section>
@@ -121,7 +128,7 @@ export function PendingPage({ go, toast }: Shared) {
         {annotate.length > 0 && (
           <section>
             <h2 className="pending-group-title">
-              <ImageIcon size={15} /> 待标注同款（{annotate.length}）
+              <ImageIcon size={15} /> 待标注或人工处理（{annotate.length}）
             </h2>
             <div className="pending-list">
               {annotate.map((i) => (
@@ -131,7 +138,7 @@ export function PendingPage({ go, toast }: Shared) {
                     {i.task} · {fmtTime(i.createdAt)}
                   </span>
                   <span className="tag warn">
-                    本批待标注 {i.pending} 行 / 共 {i.total} 个商品
+                    待处理 {i.pending} 行 / 共 {i.total} 个商品
                   </span>
                 </button>
               ))}

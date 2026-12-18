@@ -1,0 +1,15 @@
+name: 表格选图
+description: 读取选定图片列，逐行提取图片，供 Ozon 识图选品使用。
+inputs:
+  book: { label: 表格文件, pick: workbook }
+  tab: { label: 分表, pick: worksheet, of: book }
+  imageCol: { label: 图片列, pick: column, of: tab }
+  rows: { label: 要搜索的行, pick: rows, of: tab, default: all }
+sheetImages:
+  file: "${input.book}"
+  sheet: "${input.tab}"
+  nameColumn: "${input.imageCol}"
+  costColumn: "${input.imageCol}"
+  imageColumn: "${input.imageCol}"
+  imageOnly: true
+  rows: "${input.rows}"

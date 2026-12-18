@@ -65,7 +65,7 @@ export function resolveSheetSpec(raw: RawSheetSpec): SheetSpec {
   if (columns.length === 0) throw new SheetError('没有选择取词的列')
   if (columns.length > MAX_COLUMNS_PICKED) throw new SheetError(`取词的列最多选 ${MAX_COLUMNS_PICKED} 个，现在是 ${columns.length} 个`)
 
-  const base = { file: raw.file, sheet: raw.sheet, columns, separator: raw.separator, dedupe: raw.dedupe }
+  const base = { file: raw.file, sheet: raw.sheet, columns, separator: raw.separator, dedupe: raw.dedupe, selectedTerms: raw.selectedTerms }
   if (typeof raw.where !== 'string') return { ...base, where: raw.where }
 
   let parsed: unknown
@@ -175,7 +175,18 @@ export async function runSheetTask(task: Task, opts: SheetRunOptions): Promise<R
     const spec = resolveSheetSpec(raw)
     const rows = new SheetLibrary(opts.paths).workbook(spec.file).rows(spec.sheet)
     log('info', `读取 ${spec.file} / ${spec.sheet}：${rows.length} 行`)
-    const { terms, matched, headerRow } = extractTerms(rows, spec)
+    const extracted = extractTerms(rows, spec)
+    const { matched, headerRow } = extracted
+    let terms = extracted.terms
+    if (spec.selectedTerms && spec.selectedTerms !== 'all') {
+      let selected: unknown
+      try { selected = JSON.parse(spec.selectedTerms) } catch { throw new SheetError('所选关键词格式不正确') }
+      if (!Array.isArray(selected) || selected.length === 0 || !selected.every((s) => typeof s === 'string' && s.trim())) throw new SheetError('请至少选择一个关键词，或选择全部关键词')
+      const available = new Set(terms.map((s) => s.toLowerCase()))
+      if (selected.some((s: string) => !available.has(s.toLowerCase()))) throw new SheetError('所选关键词不在当前表格列中，请重新选择')
+      const chosen = new Set(selected.map((s: string) => s.toLowerCase()))
+      terms = terms.filter((s) => chosen.has(s.toLowerCase()))
+    }
     log('info', `表头在第 ${headerRow} 行；${matched} 行符合条件，得到 ${terms.length} 个检索词`)
 
     if (terms.length === 0) {

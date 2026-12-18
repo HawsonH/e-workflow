@@ -1,0 +1,9 @@
+name: 订单成本回填
+inputs:
+  source: { label: 订单采集运行 ID }
+  prepared: { label: 订单图片运行 ID }
+  match: { label: 1688 核价运行 ID }
+orderCost:
+  source: "${input.source}"
+  prepared: "${input.prepared}"
+  match: "${input.match}"

@@ -10,6 +10,7 @@ import { TasksPage } from './pages/Tasks'
 import { WorkflowsPage } from './pages/Workflows'
 import { AnnotatePage } from './pages/Annotate'
 import { PendingPage } from './pages/Pending'
+import { loadStandaloneReviews } from './pages/standaloneReviews'
 import { Toast, type ToastMsg } from './ui'
 import { useEvents } from './useEvents'
 
@@ -70,10 +71,9 @@ export function App() {
   }, [])
 
   const refreshPending = useCallback(() => {
-    api
-      .workflowRuns(undefined, 200)
-      .then((rs) => {
-        setPendingCount(pendingCountOf(rs))
+    Promise.all([api.workflowRuns(undefined, 200), loadStandaloneReviews()])
+      .then(([rs, standalone]) => {
+        setPendingCount(pendingCountOf(rs) + standalone.length)
         const waiting = rs.filter((r) => r.status === 'running').flatMap((r) => r.nodes.filter((n) => n.login).map((n) => ({ key: `${r.id}:${n.id}:${n.login?.since}`, label: n.login?.label })))
         setLoginCount(waiting.length)
         if (waiting.some((n) => !seenLogins.current.has(n.key))) setToastMsg({ text: '工作流有节点等待登录，请到待处理页面查看' })

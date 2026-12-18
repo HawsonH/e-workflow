@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { InputInfo, InputSpecs, WorkflowDef } from '../apps/web/src/api'
+import { readFileSync } from 'node:fs'
+import { parseWorkflowText } from '../apps/server/src/workflow'
 import { fieldEdges, fromFlow, NO_WAREHOUSE, paramNameOf, portBinding, quickInputs, resolvedValues, setParamDefault, togglePinned, toFlow, visibleInputs, withInput } from '../apps/web/src/pages/workflowGraph'
 
 const info = (name: string, pick?: InputInfo['pick'], of?: string): InputInfo => ({ name, label: null, description: null, default: null, required: false, pick, of })
@@ -154,6 +156,12 @@ describe('resolvedValues', () => {
 })
 
 describe('setParamDefault', () => {
+  it('accepts the bundled spreadsheet keyword picker workflow', () => {
+    expect(parseWorkflowText(readFileSync('workflows/maozi-flow.json', 'utf8')).ok).toBe(true)
+  })
+  it('accepts the bundled image follow-sell workflow', () => {
+    expect(parseWorkflowText(readFileSync('workflows/image-follow-sell.json', 'utf8')).ok).toBe(true)
+  })
   const specs = (): InputSpecs => ({
     book: { pick: 'workbook', default: 'x.xlsx' },
     tab: { pick: 'worksheet', of: 'book', default: 'Sheet1' },
@@ -202,6 +210,11 @@ describe('setParamDefault', () => {
   it('retains column defaults to match against the next worksheet', () => {
     const s = { ...specs(), nameCol: { pick: 'column' as const, of: 'tab', default: '产品名称' } }
     expect(setParamDefault(s, 'book', 'y.xlsx').nameCol.default).toBe('产品名称')
+  })
+
+  it('resets selected keywords to all when their source columns change', () => {
+    const s = { ...specs(), terms: { pick: 'terms' as const, of: 'cols', default: '["a"]' } }
+    expect(setParamDefault(s, 'cols', '["b"]').terms.default).toBe('all')
   })
 })
 

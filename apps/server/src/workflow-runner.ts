@@ -104,20 +104,26 @@ const SHOWN_VALUE = 300
 const KEEP_EARLIER = 20
 
 export function toView(row: WorkflowRunRow): WorkflowRunView {
+  const nodes = (JSON.parse(row.nodes) as NodeState[]).map((n) => ({
+    ...n,
+    inputs: n.inputs ?? {}, output: n.output ?? null, review: n.review ?? null,
+    login: n.login ?? null, earlier: n.earlier ?? [],
+  }))
+  const legacy = row.error?.match(/^node (.+) failed$/)
+  const failedIds = new Set(legacy?.[1].split(', ') ?? [])
+  const error = legacy ? failureMessage(nodes.filter((n) => n.status === 'failed' && failedIds.has(n.id))) || row.error : row.error
   return {
     ...row,
     // Runs saved before inputs existed have neither field on their nodes or in their definition.
     definition: normalize(JSON.parse(row.definition) as Workflow),
-    nodes: (JSON.parse(row.nodes) as NodeState[]).map((n) => ({
-      ...n,
-      inputs: n.inputs ?? {},
-      output: n.output ?? null,
-      review: n.review ?? null,
-      login: n.login ?? null,
-      earlier: n.earlier ?? [],
-    })),
+    nodes,
+    error,
     options: row.options ? (JSON.parse(row.options) as WorkflowRunView['options']) : null,
   }
+}
+
+export function failureMessage(nodes: NodeState[], label: (node: NodeState) => string = (node) => node.task.replace(/\.ya?ml$/i, '')): string {
+  return nodes.map((node) => `节点 ${label(node)}：${node.error?.trim() || '运行失败，未提供具体原因；请查看节点日志'}`).join('；')
 }
 
 function normalize(def: Workflow): Workflow {
@@ -542,7 +548,9 @@ export class WorkflowEngine {
     this.store.finishWorkflowRun(live.id, {
       status,
       nodes,
-      error: status === 'failed' ? `node ${failed.map((n) => n.id).join(', ')} failed` : undefined,
+      error: status === 'failed' ? failureMessage(failed, (node) => {
+        try { return this.tasks.load(node.task).name || node.id } catch { return node.id }
+      }) : undefined,
     })
     this.live.delete(live.id)
     if (this.skuOwner === live.id) this.skuOwner = null

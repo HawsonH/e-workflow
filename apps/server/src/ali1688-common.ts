@@ -15,7 +15,7 @@ export async function waitOut1688Verify(
 ): Promise<void> {
   const isChallenge = async (): Promise<boolean> => {
     const url = page.url()
-    if (/login\.1688\.com|punish|_____tmd_____|slider/i.test(url)) return true
+    if (/login\.(?:1688|taobao)\.com|punish|_____tmd_____|slider/i.test(url)) return true
     return page
       .evaluate(() => {
         const text = document.body?.innerText ?? ''
@@ -34,6 +34,6 @@ export async function waitOut1688Verify(
       return
     }
     if (Date.now() > deadline) throw new Error('1688 验证未在限定时间内通过')
-    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined)
+    // Do not reload: it can interrupt a person solving the challenge.
   }
 }

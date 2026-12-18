@@ -1,0 +1,9 @@
+name: 1688 采购助手识图算成本
+description: 通过 1688 官方采购助手上传图片找同款，人工核实并填写单件成本。
+inputs:
+  clean: { label: 图片清洗运行 ID }
+  cards: { label: 候选卡片数量, type: number, min: 1, max: 500, step: 1, default: 30 }
+ali1688PriceMatch:
+  mode: assistant
+  rows: "${input.clean}"
+  cards: "${input.cards}"

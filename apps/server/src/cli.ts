@@ -137,13 +137,13 @@ async function cmdRun(argv: string[]): Promise<number> {
       ? undefined
       : await launchBrowser({ headless })
   try {
-    const skuStore = task.skuCheck || task.skuRecord ? new Store(paths.db) : null
+    const skuStore = task.skuCheck || task.skuRecord || task.ozonSeller || task.lotmiOrders ? new Store(paths.db) : null
     const result = skuStore && task.skuCheck
       ? await runSkuCheck(task, { files, paths, db: new SkuDatabase(skuStore), signal: controller.signal, inputs: given }).finally(() => skuStore.close())
       : skuStore && task.skuRecord
         ? await runSkuRecord(task, { files, paths, db: new SkuDatabase(skuStore), signal: controller.signal, inputs: given }).finally(() => skuStore.close())
       : task.lotmiOrders
-        ? await runLotmiOrders(task, { files, paths, signal: controller.signal, inputs: given, onEvent })
+        ? await runLotmiOrders(task, { files, paths, signal: controller.signal, inputs: given, onEvent, skuDb: skuStore ? new SkuDatabase(skuStore) : undefined }).finally(() => skuStore?.close())
       : task.orderCost
         ? await runOrderCost(task, { files, paths, signal: controller.signal, inputs: given, onEvent })
       : browser
@@ -167,7 +167,7 @@ async function cmdRun(argv: string[]): Promise<number> {
                   : task.ali1688Detail
                     ? await runAli1688DetailTask(task, { files, paths, signal: controller.signal, inputs: given, onEvent })
                     : task.ozonSeller
-                      ? await runOzonSellerTask(task, { files, paths, signal: controller.signal, inputs: given, onEvent })
+                      ? await runOzonSellerTask(task, { files, paths, signal: controller.signal, inputs: given, onEvent, skuDb: skuStore ? new SkuDatabase(skuStore) : undefined }).finally(() => skuStore?.close())
                       : task.pricing
                         ? await runPricingTask(task, { files, paths, signal: controller.signal, inputs: given, onEvent })
                         : await runSheetTask(task, { files, paths, signal: controller.signal, inputs: given, onEvent })

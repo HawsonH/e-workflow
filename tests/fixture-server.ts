@@ -47,6 +47,7 @@ export interface OzonSellerProduct {
   otherPrice: string
   /** Current 最高价格 shown in the price input, as a plain number string. */
   maxPrice: string
+  promoPrice?: string
   /** When true, /ozon-seller-save responds but the page's own script snaps the promo-limit field back
    *  to its pre-save value, simulating a validation error that silently rejects part of a save; used to
    *  test the runner's post-save re-read catches a write that looked like it succeeded but did not. */
@@ -82,7 +83,7 @@ export interface ErpFixture {
   /** The fake `import_logs` records, newest last. */
   logs: { id: number; sku: string; import_status: string; error_msg: string; price: number; old_price: number; shop_name: string }[]
   /** What a submit does to the records: make a successful one (default), a failed one, or nothing at all. */
-  outcome: 'success' | 'failed' | 'silent'
+  outcome: 'success' | 'failed' | 'all_failed' | 'silent'
   reset(): void
 }
 
@@ -240,7 +241,7 @@ export async function startFixture(port = 0): Promise<Fixture> {
       const body = cards
         .map(
           (c) =>
-            `<div class="tile-root" data-key="mz-0-${c.sku}" data-fake='${esc(JSON.stringify({ sales: c.sales, turnover: c.turnover, isNew: c.isNew, listedAt: c.listedAt }))}'>` +
+            `<div class="tile-root" data-key="mz-0-${c.sku}" data-fake='${esc(JSON.stringify({ sales: c.sales, turnover: c.turnover, isNew: c.isNew, listedAt: c.listedAt, failFav: c.flag === 'fail' }))}'>` +
             `<a href="/product/item-${c.sku}/">Item ${c.sku}</a></div>`,
         )
         .join('')
@@ -390,12 +391,13 @@ export async function startFixture(port = 0): Promise<Fixture> {
             `<input type="file" accept="image/*" style="display:none" onchange="
               const r = new FileReader();
               r.onload = () => {
-                fetch('/ali1688-upload-done', { method: 'POST', body: JSON.stringify({ size: this.files[0].size, type: this.files[0].type }), headers: { 'content-type': 'application/json' } })
-                  .then(() => { location.href = '/youyuan?imageId=fake-img-1'; });
+                  fetch('/ali1688-upload-done', { method: 'POST', body: JSON.stringify({ size: this.files[0].size, type: this.files[0].type }), headers: { 'content-type': 'application/json' } })
+                    .then(() => { document.querySelector('#submit-image').style.display = 'block'; });
               };
               r.readAsArrayBuffer(this.files[0]);
             " />` +
-            `<script>document.querySelector('.search-by-pic').onclick = () => document.querySelector('input[type=file]').click()</script>`,
+              `<button id="submit-image" style="display:none" onclick="location.href='/youyuan?imageId=fake-img-1'">搜索图片</button>` +
+              `<script>document.querySelector('.search-by-pic').onclick = () => document.querySelector('input[type=file]').click()</script>`,
         ),
       )
     }
@@ -414,8 +416,8 @@ export async function startFixture(port = 0): Promise<Fixture> {
         ali1688.verifyHits--
         return html(shell('安全验证', '<div>请完成安全验证后继续访问，点击完成验证</div>'))
       }
-      const cards = ali1688.offerIds.map((id) => `<a href="/offer/${id}.html?a=1">offer ${id}</a>`).join('')
-      return html(shell('1688 search result', `<div id="result">${cards}</div>`))
+      const cards = ali1688.offerIds.map((id, i) => `<div data-renderkey="1_${i}_normal_b2b-384595014828405_${id}" data-index="${i}" data-tracker="offer" class="searchOfferWrapper--test"><img alt="商品 ${id}" src="/image.png"><span>¥17.5 月销 200</span></div>`).join('')
+      return html(shell('1688 search result', `<div id="offer-list-content"><div class="offerListLayoutWrapper--test">${cards}</div></div>`))
     }
 
     const offer = /^\/offer\/(\d+)\.html$/.exec(u.pathname)
@@ -547,7 +549,7 @@ document.querySelectorAll('[data-widget="currentSellerInfo"] [role="menuitem"]')
           `<div id="price-index-block">Ozon上的竞争对手价格${product.ozonPrice ? ': ' + esc(product.ozonPrice) : '：无数值'}</div>` +
             `<div id="price-index-card-list">竞争对手在其他网站上的价格${product.otherPrice ? ': ' + esc(product.otherPrice) : '：无数值'}</div>` +
             `<div class="price-field"><div>最高价格</div><input class="c8s136-a2" value="${esc(product.maxPrice)}" /></div>` +
-            `<div class="price-field"><div>促销活动限制</div><input class="c8s136-a2" value="0" /></div>` +
+            `<div class="price-field"><div>促销活动限制</div><input class="c8s136-a2" value="${esc(product.promoPrice ?? '0')}" /></div>` +
             `<button id="save-btn">Сохранить</button>` +
             `<script>
 const rejectPromo = ${product.rejectPromoSave ? 'true' : 'false'}
@@ -569,6 +571,7 @@ document.getElementById('save-btn').onclick = () => {
           ozonSeller.saves.push({ sku, maxPrice: maxPrice ?? '', promoPrice: promoPrice ?? '' })
           const product = ozonSeller.products.find((p) => p.sku === sku)
           if (product && maxPrice) product.maxPrice = maxPrice
+          if (product && promoPrice && !product.rejectPromoSave) product.promoPrice = promoPrice
         } catch {
           /* ignore malformed body */
         }
@@ -726,8 +729,8 @@ load()
           erp.logs.push({
             id: 600 + erp.logs.length,
             sku: r.sku,
-            import_status: erp.outcome === 'success' ? 'all_imported' : 'not_imported',
-            error_msg: erp.outcome === 'success' ? '' : 'Недопустимое значение атрибута',
+            import_status: erp.outcome === 'success' ? 'all_imported' : erp.outcome === 'all_failed' ? 'all_failed' : 'not_imported',
+            error_msg: erp.outcome === 'failed' ? 'Недопустимое значение атрибута' : '',
             price: Number(r.price),
             old_price: Number(r.strike),
             shop_name: body.shops[0] ?? '',

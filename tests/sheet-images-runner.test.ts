@@ -69,6 +69,22 @@ function img(row: number, ext = 'png', data = TINY_PNG): FixtureCellImage {
 }
 
 describe('sheetImages: header text columns', () => {
+  it('extracts images from an image-only column including otherwise blank rows', async () => {
+    const buf = buildXlsxWithImages([{ name: 'S1', rows: [['图片'], [], []] }], 0, [
+      { row: 1, col: 0, kind: 'float' }, { row: 2, col: 1, kind: 'float' },
+    ])
+    writeWorkbook(buf, `image-only-${n}.xlsx`)
+    const { resultPromise, files } = start(`
+  file: "image-only-${n}.xlsx"
+  sheet: S1
+  nameColumn: 图片
+  costColumn: 图片
+  imageColumn: 图片
+  imageOnly: true
+`)
+    expect((await resultPromise).items).toBe(1)
+    expect(files.readItems()[0]).toMatchObject({ row: 2, name: '第 2 行', cost: '' })
+  })
   it('resolves columns by header text and skips rows with no name or no picture', async () => {
     const buf = buildXlsxWithImages([{ name: 'S1', rows: HEADER_ROWS }], 0, [img(1), img(2)])
     writeWorkbook(buf, `by-header-${n}.xlsx`)

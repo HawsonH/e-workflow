@@ -1,0 +1,6 @@
+name: 订单商品 1688 识图核价
+inputs:
+  clean: { label: 订单图片运行 ID }
+ali1688PriceMatch:
+  rows: "${input.clean}"
+  cards: 3

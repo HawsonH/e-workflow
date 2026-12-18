@@ -5,14 +5,19 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { launchBrowser } from '../apps/server/src/browser'
-import { parseSellerAmount, readProductWeight, runLotmiOrders, runOrderCost, scanOrderRows } from '../apps/server/src/lotmi-orders-runner'
+import { orderImageFromState, parseSellerAmount, readOrderWeight, readProductWeight, runLotmiOrders, runOrderCost, scanOrderRows, shouldUseOrderForSingleTest } from '../apps/server/src/lotmi-orders-runner'
 import { RunFiles } from '../apps/server/src/output'
 import { createPaths, ensureDirs } from '../apps/server/src/paths'
 import { runPricingTask } from '../apps/server/src/pricing-runner'
+import { locateOrderProduct, openProductFromOrder, runOrderReprice } from '../apps/server/src/ozon-seller-runner'
+import { readReview, submitReview } from '../apps/server/src/ozon-runner'
 import { parseTask } from '../apps/server/src/schema'
 import { WorkflowLibrary } from '../apps/server/src/workflow'
 import { TaskLibrary } from '../apps/server/src/tasks'
 import { createApp } from '../apps/server/src/server'
+import { Store } from '../apps/server/src/db'
+import { SkuDatabase } from '../apps/server/src/sku-db'
+import type { Page } from 'playwright'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -22,11 +27,83 @@ function saveTestLogin(paths: ReturnType<typeof createPaths>) {
 }
 
 describe('Lotmi order pricing', () => {
+  it('opens the exact product from its waiting order without scanning the catalogue', async () => {
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      await page.route('http://fixture.test/**', async (route) => {
+        const url = new URL(route.request().url())
+        if (url.pathname === '/app/postings/fbs') {
+          await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<button>等待备货</button><table><tr><td><span>order-1</span></td><td><span class="dn-c2a" role="button" onclick="location.href='/app/products?filter=all&search=mz-1'">mz-1</span></td></tr></table>` })
+        } else {
+          expect(url.searchParams.get('search')).toBe('mz-1')
+          await route.fulfill({ contentType: 'text/html', body: '<table><tr><td><span>mz-1</span></td></tr></table>' })
+        }
+      })
+      const row = await openProductFromOrder(page, 'http://fixture.test', 'order-1', 'mz-1', new AbortController().signal, 5)
+      expect(await row.innerText()).toContain('mz-1')
+    } finally { await browser.close() }
+  }, 30000)
+  it('reads the matching order row weight per item without opening product pages', async () => {
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      await page.route('http://fixture.test/**', async (route) => {
+        expect(new URL(route.request().url()).pathname).toBe('/orders')
+        await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<button>等待备货</button><table><tr><td><button onclick="document.querySelector('dialog').showModal()">order-1</button></td></tr></table><dialog><h1>订单order-1</h1><table><thead><tr><th>商品</th><th>数量</th><th>声明重量，千克</th></tr></thead><tbody><tr><td><span>mz-1</span></td><td>3</td><td>0.312</td></tr><tr><td><span>mz-10</span></td><td>1</td><td>1</td></tr></tbody></table></dialog>` })
+      })
+      expect(await readOrderWeight(page, 'order-1', 'mz-1', { url: 'http://fixture.test/orders', pageIndex: 0, signature: '' }, new AbortController().signal)).toBe(104)
+    } finally { await browser.close() }
+  }, 30000)
+  it('scans all product pages without a search query and rejects duplicate offer IDs', async () => {
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      let duplicate = false
+      await page.route('http://fixture.test/**', async (route) => {
+        const url = new URL(route.request().url())
+        expect(url.searchParams.has('search')).toBe(false)
+        const second = url.searchParams.get('page') === '2'
+        const sku = second ? 'mz-2' : duplicate ? 'mz-2' : 'mz-20'
+        await route.fulfill({ contentType: 'text/html', body: '<table><tbody><tr><td><span>' + sku + '</span></td><td>' + (second ? 'second' : 'first') + '</td></tr></tbody></table>' + (second ? '' : '<form action="/app/products"><input type="hidden" name="page" value="2"><button data-widget="pagination-next">next</button></form>') })
+      })
+      const signal = new AbortController().signal
+      const match = await locateOrderProduct(page, 'http://fixture.test', 'mz-2', signal)
+      expect(await match?.innerText()).toContain('mz-2')
+      duplicate = true
+      await expect(locateOrderProduct(page, 'http://fixture.test', 'mz-2', signal)).rejects.toThrow('匹配不唯一')
+    } finally { await browser.close() }
+  }, 30000)
+  it('does not review or open the seller page for an already completed order repricing', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lotmi-order-done-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const upstream = new RunFiles(join(paths.runs, 'priced')); upstream.init()
+    upstream.appendItem({ sku: 'mz-1', shop: 'shop', '状态': '已计算', '销售价': 30, '保底价': 25, '现毛利率': 0, '应得毛利率': 0.3 })
+    const files = new RunFiles(join(paths.runs, 'run')); files.init()
+    const store = new Store(':memory:'); const db = new SkuDatabase(store)
+    try {
+      expect(db.claimStage('mz-1', 'shop', 'order', 'old')).toBe(true)
+      db.completeStage('mz-1', 'shop', 'order', 'old', {})
+      const spec = task('name: reprice\nozonSeller: { mode: order, rows: priced }').ozonSeller!
+      const result = await runOrderReprice({} as Page, 'shop', spec, { files, paths, skuDb: db, signal: new AbortController().signal })
+      expect(result.status).toBe('succeeded')
+      expect(files.readItems()).toContainEqual(expect.objectContaining({ sku: 'mz-1', outcome: '已完成出单改价' }))
+      expect(readReview(files)).toBeNull()
+    } finally { store.close() }
+  })
+  it('resolves a picture only for a unique matching posting and offer ID', () => {
+    const state = (products: unknown[]) => `(window.__MODULE_STATE__=window.__MODULE_STATE__||{})["postings"]=${JSON.stringify({ postings: { postings: [{ postingNumber: 'order-1', products }] } })}`
+    const product = { offerId: 'offer-1', pictureUrl: 'https://example.test/product.jpg' }
+    expect(orderImageFromState(state([product]), 'order-1', 'offer-1')).toBe(product.pictureUrl)
+    expect(orderImageFromState(state([product]), 'order-2', 'offer-1')).toBeNull()
+    expect(orderImageFromState(state([product, product]), 'order-1', 'offer-1')).toBeNull()
+    expect(orderImageFromState(state([{ ...product, pictureUrl: 'http://example.test/a' }]), 'order-1', 'offer-1')).toBeNull()
+  })
   it('registers the shipped workflow and all its tasks', () => {
     const paths = createPaths(process.cwd())
     const workflow = new WorkflowLibrary(paths).load('二次改价.json')
     const tasks = new TaskLibrary(paths)
-    expect(workflow.nodes.map((node) => node.id)).toEqual(['orders', 'cost', 'pricing'])
+    expect(workflow.nodes.map((node) => node.id)).toEqual(['orders', 'images', 'match', 'cost', 'pricing', 'reprice'])
     for (const node of workflow.nodes) expect(tasks.load(node.task)).toBeTruthy()
   })
   it('parses decimal-comma amounts without silently accepting malformed values', () => {
@@ -34,6 +111,107 @@ describe('Lotmi order pricing', () => {
     expect(parseSellerAmount('31.64 ¥')).toBe(31.64)
     expect(parseSellerAmount('1,234,56 ¥')).toBeNull()
   })
+
+  it('single-order mode chooses only a complete SKU and retains its other orders', () => {
+    const row = { posting: 'a', sku: 'one', image: 'image.png', settle: 12, weight: 100, status: '待补成本', reason: '' }
+    expect(shouldUseOrderForSingleTest({ ...row, weight: null }, null)).toBe(false)
+    expect(shouldUseOrderForSingleTest({ ...row, image: undefined }, null)).toBe(false)
+    expect(shouldUseOrderForSingleTest(row, null)).toBe(true)
+    expect(shouldUseOrderForSingleTest({ ...row, posting: 'b', settle: null }, 'one')).toBe(true)
+    expect(shouldUseOrderForSingleTest({ ...row, sku: 'two' }, 'one')).toBe(false)
+  })
+
+  it('searches once per SKU and carries verified costs back to every order', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lotmi-cost-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const orders = new RunFiles(join(paths.runs, 'orders')); orders.init()
+    const image = orders.artifactPath('downloads', 'item.png')
+    writeFileSync(image, Buffer.from('89504e470d0a1a0a', 'hex'))
+    orders.appendItem({ _key: 'a', shop: 'shop', posting: 'a', sku: 'one', image, settle: 23, weight: 250, status: '待补成本' })
+    orders.appendItem({ _key: 'b', shop: 'shop', posting: 'b', sku: 'one', settle: 24, weight: 250, status: '待核对', reason: '无法获取商品图片' })
+    orders.appendItem({ _key: 'c', shop: 'shop', posting: 'c', sku: 'missing', status: '待核对', reason: '无法获取商品图片' })
+    const prepared = new RunFiles(join(paths.runs, 'prepared'))
+    await runOrderCost(task('name: images\norderCost: { source: orders, prepare: true }'), { files: prepared, paths, signal: new AbortController().signal })
+    expect(prepared.readItems()).toHaveLength(1)
+    const match = new RunFiles(join(paths.runs, 'match')); match.init()
+    match.appendItem({ _key: '订单商品!1', 状态: '已核算', 成本价: 12, 同款商品明细: '[]' })
+    const output = new RunFiles(join(paths.runs, 'cost'))
+    await runOrderCost(task('name: cost\norderCost: { source: orders, prepared: prepared, match: match }'), { files: output, paths, signal: new AbortController().signal })
+    expect(output.readItems().map((row) => [row.posting, row.cost, row.status])).toEqual([['a', 12, '待补成本'], ['b', 12, '待补成本'], ['c', null, '待核对']])
+  })
+
+  it('requires approval and verifies both prices after saving', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lotmi-reprice-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    let maximum = '20', promo = '18', saves = 0
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      if (url.pathname === '/save') {
+        maximum = url.searchParams.get('max')!; promo = url.searchParams.get('promo')!; saves++
+        res.end('ok'); return
+      }
+      if (url.pathname === '/price') {
+        res.end('<div><div>最高价格</div><input value="' + maximum + '"></div><div><div>促销活动限制</div><input value="' + promo + '"></div><button onclick="fetch(\'/save?max=\'+document.querySelectorAll(\'input\')[0].value+\'&promo=\'+document.querySelectorAll(\'input\')[1].value)">Сохранить</button>'); return
+      }
+      res.end('<div data-widget="currentSellerInfo"><span class="n2d-m2">shop</span></div><table><thead><tr><th>货号</th><th data-cell-name="th-sellerPrice">价格</th></tr></thead><tbody><tr><td><span>mz-1</span></td><td><a href="/price">管理</a></td></tr></tbody></table>')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    const pricing = new RunFiles(join(paths.runs, 'priced')); pricing.init()
+    pricing.appendItem({ shop: 'shop', sku: 'mz-1', 状态: '已计算', 销售价: 30, 保底价: 25, 现毛利率: 0.5, 应得毛利率: 0.3 })
+    pricing.appendItem({ shop: 'shop', sku: 'conflict', 状态: '已计算', 销售价: 30, 保底价: 25, 现毛利率: 0.1, 应得毛利率: 0.3 })
+    pricing.appendItem({ shop: 'shop', sku: 'conflict', 状态: '已计算', 销售价: 31, 保底价: 25, 现毛利率: 0.1, 应得毛利率: 0.3 })
+    const files = new RunFiles(join(paths.runs, 'reprice')); files.init()
+    const spec = task('name: reprice\nozonSeller: { mode: order, rows: priced, baseUrl: "http://127.0.0.1:' + port + '", headless: true, limits: { delayMs: 100 } }').ozonSeller!
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      const running = runOrderReprice(page, 'shop', spec, { files, paths, signal: new AbortController().signal })
+      for (let i = 0; i < 100 && readReview(files)?.status !== 'awaiting'; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(saves).toBe(0)
+      expect(readReview(files)?.candidates).toHaveLength(1)
+      submitReview(files, { 'mz-1': 'approved' })
+      expect((await running).status).toBe('succeeded')
+      expect([maximum, promo, saves]).toEqual(['30', '25', 1])
+      expect(files.readItems()).toContainEqual(expect.objectContaining({ sku: 'mz-1', outcome: '已写入' }))
+      expect(files.readItems()).toContainEqual(expect.objectContaining({ sku: 'conflict', outcome: '待核对', error: '同货号订单算价不一致' }))
+    } finally { await browser.close(); await new Promise<void>((resolve) => server.close(() => resolve())) }
+  }, 30000)
+
+  it('reviews and reads back multiple order products in one run', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'lotmi-batch-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const saved = new Map<string, { max: string; promo: string }>()
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      res.setHeader('content-type', 'text/html; charset=utf-8')
+      if (url.pathname === '/save') { saved.set(url.searchParams.get('sku')!, { max: url.searchParams.get('max')!, promo: url.searchParams.get('promo')! }); res.end('ok'); return }
+      if (url.pathname === '/price') {
+        const sku = url.searchParams.get('sku')!, values = saved.get(sku) ?? { max: '20', promo: '18' }
+        res.end('<div><div>最高价格</div><input value="' + values.max + '"></div><div><div>促销活动限制</div><input value="' + values.promo + '"></div><button onclick="fetch(\'/save?sku=' + sku + '&max=\'+document.querySelectorAll(\'input\')[0].value+\'&promo=\'+document.querySelectorAll(\'input\')[1].value)">Сохранить</button>'); return
+      }
+      res.end('<div data-widget="currentSellerInfo"><span class="n2d-m2">shop</span></div><table><thead><tr><th>货号</th><th data-cell-name="th-sellerPrice">价格</th></tr></thead><tbody>' + ['mz-1', 'mz-2'].map((sku) => '<tr><td><span>' + sku + '</span></td><td><a href="/price?sku=' + sku + '">管理</a></td></tr>').join('') + '</tbody></table>')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    const pricing = new RunFiles(join(paths.runs, 'priced')); pricing.init()
+    for (const sku of ['mz-1', 'mz-2']) pricing.appendItem({ shop: 'shop', sku, 状态: '已计算', 销售价: 30, 保底价: 25, 现毛利率: 0.1, 应得毛利率: 0.3 })
+    const files = new RunFiles(join(paths.runs, 'reprice')); files.init()
+    const spec = task('name: reprice\nozonSeller: { mode: order, rows: priced, baseUrl: "http://127.0.0.1:' + port + '", headless: true, limits: { delayMs: 100 } }').ozonSeller!
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      const running = runOrderReprice(page, 'shop', spec, { files, paths, signal: new AbortController().signal })
+      for (let i = 0; i < 150 && readReview(files)?.status !== 'awaiting'; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(readReview(files)?.candidates).toHaveLength(2)
+      submitReview(files, { 'mz-1': 'approved', 'mz-2': 'approved' })
+      const result = await running
+      expect(result.status, result.error).toBe('succeeded')
+      expect([...saved.entries()].sort()).toEqual([['mz-1', { max: '30', promo: '25' }], ['mz-2', { max: '30', promo: '25' }]])
+      expect(files.readItems().filter((row) => row.outcome === '已写入')).toHaveLength(2)
+    } finally { await browser.close(); await new Promise<void>((resolve) => server.close(() => resolve())) }
+  }, 60000)
 
   it('extracts separate order rows and reads weight through the matching product and label', async () => {
     const browser = await launchBrowser({ headless: true })
@@ -49,6 +227,15 @@ describe('Lotmi order pricing', () => {
       expect(await readProductWeight(page, 'mz-1', 'http://fixture.test')).toBe(250)
     } finally { await browser.close() }
   }, 40000)
+
+  it('reads the current Lotmi nested SKU button without including its quantity', async () => {
+    const browser = await launchBrowser({ headless: true })
+    try {
+      const page = await browser.newPage()
+      await page.setContent('<table><tr><td data-widget="fbs-table-column-postingNumber-0">123-4</td><td data-widget="fbs-table-column-orderDetails-0"><span><span>2个</span><span role="button">mz-123</span></span></td><td data-widget="fbs-table-column-price-0">25,66 ¥</td></tr></table>')
+      expect((await scanOrderRows(page)).map((r) => [r.posting, r.sku, r.settle])).toEqual([['123-4', 'mz-123', 25.66]])
+    } finally { await browser.close() }
+  }, 20000)
 
   it('passes each order through the cost placeholder and prices valid rows without treating missing cost as zero', async () => {
     const root = mkdtempSync(join(tmpdir(), 'lotmi-')); roots.push(root)
@@ -179,9 +366,16 @@ describe('Lotmi order pricing', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as AddressInfo).port
-    writeFileSync(join(paths.tasks, 'lotmi-orders.yaml'), 'name: orders\ninputs:\n  shop: { default: "" }\nlotmiOrders:\n  baseUrl: "http://127.0.0.1:' + port + '"\n  profile: flow\n  headless: true\n  shop: "${input.shop}"')
+    writeFileSync(join(paths.tasks, 'lotmi-orders.yaml'), 'name: orders\ninputs:\n  shop: { default: "" }\n  scope: { default: "批量巡店" }\nlotmiOrders:\n  baseUrl: "http://127.0.0.1:' + port + '"\n  profile: flow\n  headless: true\n  shop: "${input.shop}"\n  scope: "${input.scope}"')
     for (const name of ['order-cost-placeholder.yaml', 'order-pricing.yaml']) writeFileSync(join(paths.tasks, name), readFileSync(join(process.cwd(), 'tasks', name)))
-    writeFileSync(join(paths.workflows, 'flow.json'), readFileSync(join(process.cwd(), 'workflows', '二次改价.json')))
+    const workflow = JSON.parse(readFileSync(join(process.cwd(), 'workflows', '二次改价.json'), 'utf8'))
+    workflow.inputs.shop.default = 'shop A'
+    workflow.inputs.scope.default = '批量巡店'
+    workflow.nodes = workflow.nodes.filter((node: { id: string }) => ['orders', 'cost', 'pricing'].includes(node.id))
+    workflow.nodes.find((node: { id: string }) => node.id === 'cost').task = 'order-cost-placeholder.yaml'
+    workflow.nodes.find((node: { id: string }) => node.id === 'cost').inputs = { source: '{{orders.runId}}' }
+    workflow.edges = [{ from: 'orders', to: 'cost' }, { from: 'cost', to: 'pricing' }]
+    writeFileSync(join(paths.workflows, 'flow.json'), JSON.stringify(workflow))
     const app = await createApp(root)
     try {
       const started = app.workflows.start('flow.json', { trigger: 'manual' })
@@ -191,10 +385,12 @@ describe('Lotmi order pricing', () => {
         await new Promise((resolve) => setTimeout(resolve, 100))
         view = (await app.app.inject({ method: 'GET', url: '/api/workflow-runs/' + started.id })).json()
       }
-      expect(view.status, view.error ?? '').toBe('succeeded')
+      const orderNode = view.nodes.find((node) => node.id === 'orders')
+      const detail = orderNode?.run_id ? app.manager.filesOf(orderNode.run_id).readLog() : ''
+      expect(view.status, `${view.error ?? ''} ${JSON.stringify(orderNode)} ${JSON.stringify(detail)}`).toBe('succeeded')
       const pricing = view.nodes.find((node) => node.id === 'pricing')!
       const items = app.manager.filesOf(pricing.run_id!).readItems()
-      expect(items[0]).toMatchObject({ posting: 'order-1', sku: 'mz-1', weight: 250, '结算价': 23.75, '状态': '待补成本' })
+      expect(items[0]).toMatchObject({ posting: 'order-1', sku: 'mz-1', weight: 250, '结算价': 23.75, '状态': '待核对' })
     } finally {
       await app.close()
       await new Promise<void>((resolve) => server.close(() => resolve()))

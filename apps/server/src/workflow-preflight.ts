@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserContext } from 'playwright'
 import { launchPersistentBrowserContext } from './browser'
-import { fromRoot, SAFE_NAME, type Paths } from './paths'
+import { SAFE_NAME, type Paths } from './paths'
 import type { TaskLibrary } from './tasks'
 import type { Workflow } from './workflow'
 import { errMsg } from './util'
@@ -16,7 +16,7 @@ export async function check1688Profile(paths: Paths, spec: { profile: string; ba
   if (!existsSync(profilePath)) return '没有已登录的 1688 浏览器配置'
   let context: BrowserContext | undefined
   try {
-    context = await launchPersistentBrowserContext({ userDataDir: profilePath, extensionDir: spec.extension ? fromRoot(paths, spec.extension) : undefined, proxy: spec.proxy, headless: true })
+    context = await launchPersistentBrowserContext({ userDataDir: profilePath, proxy: spec.proxy, headless: true })
     const page = context.pages()[0] ?? await context.newPage()
     const response = await page.goto(spec.baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 })
     const url = page.url()

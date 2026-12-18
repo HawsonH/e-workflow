@@ -9,6 +9,8 @@ import { isOzonSellerLoginUrl, runOzonSellerTask } from '../apps/server/src/ozon
 import { readSellerShops, writeSellerShops } from '../apps/server/src/ozon-seller-store'
 import { parseTask, type Task } from '../apps/server/src/schema'
 import { startFixture, type Fixture } from './fixture-server'
+import { Store } from '../apps/server/src/db'
+import { SkuDatabase } from '../apps/server/src/sku-db'
 
 let fixture: Fixture
 let root: string
@@ -170,6 +172,38 @@ describe('ozon seller: shop reading', () => {
 })
 
 describe('ozon seller: filtering and pricing', () => {
+  it('scans the full store while excluding completed initial repricing', async () => {
+    fixture.ozonSeller.reset()
+    const store = new Store(':memory:')
+    const db = new SkuDatabase(store)
+    try {
+      expect(db.claimStage('7002', 'Hiiot 16', 'initial', 'old')).toBe(true)
+      db.completeStage('7002', 'Hiiot 16', 'initial', 'old', {})
+      const task = sellerTask('  scope: 全店一次\n  approval: 人工确认\n  maxItems: "1"', 'whole-' + ++n)
+      const files = new RunFiles(join(paths.runs, 'whole-' + n))
+      const running = runOzonSellerTask(task, { files, paths, skuDb: db, signal: new AbortController().signal })
+      const review = await waitForReviewStatus(files, 'awaiting')
+      expect(review.candidates.map((c) => c.sku).sort()).toEqual(['7003', '7004'])
+      submitReview(files, Object.fromEntries(review.candidates.map((c) => [c.key, 'skipped'])))
+      expect((await running).status).toBe('succeeded')
+      expect(db.stage('7002', 'Hiiot 16', 'initial')).toBe('done')
+      expect(fixture.ozonSeller.saves).toEqual([])
+    } finally { store.close() }
+  }, 60000)
+  it('records a confirmed change and skips it in the next run', async () => {
+    fixture.ozonSeller.reset()
+    fixture.ozonSeller.products = [fixture.ozonSeller.products.find((p) => p.sku === '7002')!]
+    const store = new Store(':memory:')
+    const db = new SkuDatabase(store)
+    try {
+      const task = sellerTask('  approval: 自动确认', `db-${++n}`)
+      const run = (id: string) => runOzonSellerTask(task, { files: new RunFiles(join(paths.runs, id)), paths, skuDb: db, signal: new AbortController().signal })
+      expect((await run(`db-run-${n}-1`)).status).toBe('succeeded')
+      expect(db.stage('7002', 'Hiiot 16', 'initial')).toBe('done')
+      expect((await run(`db-run-${n}-2`)).status).toBe('succeeded')
+      expect(fixture.ozonSeller.saves).toHaveLength(1)
+    } finally { store.close() }
+  }, 60000)
   it('only picks rows that are 在售 and 不利/无数值, skipping 有利 and not-for-sale', async () => {
     fixture.ozonSeller.reset()
     const { resultPromise, files } = startSeller(`
@@ -182,6 +216,23 @@ describe('ozon seller: filtering and pricing', () => {
     const skus = items.map((i) => i.sku).sort()
     // 7001 is 有利 (ignored), 7005 is not for sale (ignored); 7002/7003/7004 are 不利/无数值.
     expect(skus).toEqual(['7002', '7003', '7004'])
+  }, 60_000)
+
+  it('单品测试 ignores a larger maxItems and changes at most one product', async () => {
+    fixture.ozonSeller.reset()
+    const { resultPromise, files } = startSeller('\n  scope: 单品测试\n  approval: 自动确认\n  maxItems: "10"\n')
+    const result = await resultPromise
+    expect(result.status, result.error).toBe('succeeded')
+    expect(files.readItems()).toHaveLength(1)
+    expect(fixture.ozonSeller.saves).toHaveLength(1)
+  }, 60_000)
+
+  it('批量巡店 scans eligible products even when maxItems is one', async () => {
+    fixture.ozonSeller.reset()
+    const { resultPromise, files } = startSeller('\n  scope: 批量巡店\n  approval: 自动确认\n  maxItems: "1"\n')
+    const result = await resultPromise
+    expect(result.status, result.error).toBe('succeeded')
+    expect(files.readItems().map((row) => row.sku).sort()).toEqual(['7002', '7003', '7004'])
   }, 60_000)
 
   it('uses the Ozon competitor price divided by the rate when it has a value', async () => {
@@ -333,7 +384,7 @@ describe('ozon seller: write failures and ledger', () => {
   selectors: { saveButton: "button:has-text(\\"没有这个按钮\\")" }
 `)
     const result = await resultPromise
-    expect(result.status).toBe('succeeded')
+    expect(result.status).toBe('failed')
     const item = files.readItems()[0]
     expect(item.outcome).toBe('写入失败')
     expect(files.listArtifacts().some((a) => a.kind === 'screenshots')).toBe(true)
@@ -378,7 +429,7 @@ describe('ozon seller: write failures and ledger', () => {
   maxItems: "10"
 `)
     const result = await resultPromise
-    expect(result.status).toBe('succeeded')
+    expect(result.status).toBe('failed')
     const item = files.readItems()[0]
     expect(item.outcome).toBe('写入未生效')
     expect(item.error).toBe('写入未生效')
@@ -389,7 +440,7 @@ describe('ozon seller: write failures and ledger', () => {
 })
 
 describe('ozon seller: 轮询循环', () => {
-  it('does not retouch an already-processed SKU on the next polling round', async () => {
+  it('rechecks previously processed SKUs on the next polling round', async () => {
     fixture.ozonSeller.reset()
     const { resultPromise, files } = startSeller(`
   approval: 自动确认
@@ -404,6 +455,6 @@ describe('ozon seller: 轮询循环', () => {
     const round1Skus = items.filter((i) => i.round === 1).map((i) => i.sku).sort()
     const round2Skus = items.filter((i) => i.round === 2).map((i) => i.sku).sort()
     expect(round1Skus).toEqual(['7002', '7003', '7004'])
-    expect(round2Skus).toEqual([])
+    expect(round2Skus).toEqual(['7002', '7003', '7004'])
   }, 60_000)
 })
