@@ -215,7 +215,7 @@ const ozonLimitsObject = z.strictObject({
   scrollTimes: z.number().int().min(0).max(50).default(6),
   scrollDelay: z.number().int().min(0).max(10_000).default(500),
   widgetTimeout: z.number().int().min(1_000).max(300_000).default(20_000),
-  antibotTimeout: z.number().int().min(1_000).max(300_000).default(60_000),
+  antibotTimeout: z.number().int().min(1_000).max(3_600_000).default(900_000),
   reviewTimeout: z.number().int().min(1_000).max(24 * 3_600_000).default(600_000),
 })
 const ozonLimitsRaw = ozonLimitsObject.optional().transform((v) => v ?? ozonLimitsObject.parse({}))

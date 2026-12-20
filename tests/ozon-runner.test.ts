@@ -99,6 +99,10 @@ async function waitForReviewStatus(files: RunFiles, status: ReviewState['status'
 }
 
 describe('ozon selection', () => {
+  it('defaults Ozon verification to fifteen minutes and permits explicit overrides', () => {
+    expect(ozonTask('  terms: "example"', 'timeout-default').ozon?.limits.antibotTimeout).toBe(900_000)
+    expect(ozonTask('  terms: "example"\n  limits: { antibotTimeout: 15000 }', 'timeout-custom').ozon?.limits.antibotTimeout).toBe(15_000)
+  })
   it('does not output an approved product if favoriting fails', async () => {
     const { resultPromise, files, logs } = startOzon(`
   terms: "9921:300:+10%:0:fail"
