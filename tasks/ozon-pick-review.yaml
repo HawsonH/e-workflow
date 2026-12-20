@@ -1,18 +1,25 @@
 name: Ozon 选品（复核后收藏）
 site: ozon
-description: 检索和规则与 Ozon 选品一样，但命中的商品先列在"运行记录"的复核标签里，等人工逐条选收藏或跳过。只有选了收藏的商品才会点心形，并写进输出给下游节点用。
+description: 命中的商品先列在待处理中，等待人工批准或跳过；批准的商品才会收藏并输出给下游节点。
 
-# Node 2 的闭环版本：检索和规则与 ozon-pick.yaml 完全一样，区别是命中的商品不会直接处理，
-# 而是先列在控制台"运行记录"的"复核"标签里，等人工逐条选"收藏"或"跳过"。
+# 命中的商品先列在待处理中，等人工批准或跳过。
 # 只有选了"收藏"的商品才会点心形，并写进这个节点的输出，下游节点用 {{ozon.first.sku}} 取第一个。
 # 一个都没批准时这个节点没有输出，下游的上架节点会失败并说明原因，不会拿空值去上架。
 inputs:
   terms: { label: 检索词, default: "беспроводные наушники" }
-  listedWithinDays: { label: 最近上架天数（0=不限）, description: 只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选, type: number, min: 0, max: 3650, step: 1, default: "30" }
+  reviewMode: { label: 选品审核方式, description: 自动审核直接通过符合筛选条件的候选商品，然后继续收藏。, type: choice, options: ["人工审核", "自动审核"], default: "人工审核" }
+  minCandidates: { label: 每个关键词最少候选商品数, type: number, min: 1, max: 500, step: 1, default: "1" }
+  maxSearchPages: { label: 每个关键词最多搜索页数, type: number, min: 1, max: 100, step: 1, default: "10" }
+  filters: { label: 选品筛选条件, default: '{"mode":"and","groups":[{"mode":"or","conditions":[{"field":"newBadge"},{"field":"sales","min":200}]}]}' }
+  listedWithinDays: { label: 原上架天数参数（已停用）, description: 为兼容旧工作流保留，不再按上架天数筛选。, type: number, min: 0, max: 3650, step: 1, default: "0" }
 
 ozon:
   plugin: maozi
   terms: "${input.terms}"
+  reviewMode: "${input.reviewMode}"
+  minCandidates: "${input.minCandidates}"
+  maxSearchPages: "${input.maxSearchPages}"
+  filters: "${input.filters}"
   separator: "；"
   # 项目内置插件：克隆/更新项目后无需修改本机绝对路径。
   extension: "extensions/maozi-plugin-3.5.1"
@@ -21,7 +28,6 @@ ozon:
   rules:
     newBadge: true
     monthlySalesMin: 200
-    listedWithinDays: "${input.listedWithinDays}"
   review: true
   favorite: true
   limits:

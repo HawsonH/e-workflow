@@ -10,7 +10,7 @@ import { Store } from './db'
 import { describeInputs, givenValues, InputError } from './inputs'
 import { fetchErpShops } from './erp'
 import { attachLive, isHttp } from './live'
-import { listLogins } from './logins'
+import { listLogins, persistentLoginVerifiedAt } from './logins'
 import { Manager } from './manager'
 import { ARTIFACT_KINDS, type ArtifactKind, contentDisposition, safeArtifactName } from './output'
 import { readReview, submitReview } from './ozon-runner'
@@ -86,6 +86,7 @@ const MIME: Record<string, string> = {
   '.html': 'text/plain; charset=utf-8', // saved pages are shown as text, never executed
   '.json': 'application/json',
   '.csv': 'text/csv; charset=utf-8',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 }
 
 function int(v: unknown, def: number, min: number, max: number): number {
@@ -322,7 +323,7 @@ export async function createApp(root: string, o: { concurrency?: number; logger?
   app.get('/api/erp/shops', async () => ({ shops: await fetchErpShops(paths) }))
 
   /* ---- login status: every known ERP site plus any other saved login, for the "登录状态" page ---- */
-  app.get('/api/logins', async () => ({ sites: listLogins(paths) }))
+  app.get('/api/logins', async () => ({ sites: listLogins(paths), ali1688VerifiedAt: persistentLoginVerifiedAt(paths, 'ali1688') }))
   app.get('/api/logins/ali1688', async () => {
     const reason = await check1688Profile(paths, { profile: 'ali1688', baseUrl: 'https://www.1688.com/' })
     return { authenticated: reason === null, reason }

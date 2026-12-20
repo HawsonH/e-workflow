@@ -7,6 +7,8 @@ import { problemTextZh, typedProblem } from '../../../server/src/input-types'
 import { isRef } from './SheetPicker'
 import { parseRowsValue } from './rowsValue'
 import { MAX_INPUT_LENGTH } from '../../../server/src/bindings'
+import { parseOzonFilters } from '../../../server/src/ozon-filters'
+import { OzonFiltersEditor } from './OzonFilters'
 
 /** An input that is a number, a choice or a switch; text and picks are handled elsewhere. */
 export const isTyped = (i: Pick<InputInfo, 'type' | 'pick'>): boolean =>
@@ -15,6 +17,7 @@ export const isTyped = (i: Pick<InputInfo, 'type' | 'pick'>): boolean =>
 /** What is wrong with the text typed for this input, in words for the console; null when it is fine or empty. */
 export function valueProblem(info: InputInfo, value: string): string | null {
   if (value === '' || isRef(value)) return null
+  if (info.name === 'filters' && info.label === '选品筛选条件') { try { parseOzonFilters(value); return null } catch { return '请检查筛选条件和数值范围' } }
   if (info.pick === 'rows') {
     const parsed = parseRowsValue(value)
     return parsed !== 'all' && parsed.length === 0 ? '至少选择一行' : null
@@ -55,6 +58,7 @@ export function TypedField({
   label?: string
 }) {
   const aria = label ?? `输入 ${info.name}`
+  if (info.name === 'filters' && info.label === '选品筛选条件' && !isRef(value)) return <OzonFiltersEditor value={value || info.default || ''} onChange={onChange} />
   const cls = (bad: boolean) => `field${mono ? ' mono' : ''}${bad ? ' invalid' : ''}`
   const missing = info.required && value.trim() === ''
   const problem = valueProblem(info, value)

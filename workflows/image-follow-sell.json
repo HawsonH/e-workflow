@@ -15,6 +15,8 @@
       "label": "上架店铺（登录毛子ERP后自动读取）",
       "pick": "shop"
     },
+    "reviewMode": { "label": "SKU重复审核方式", "type": "choice", "options": ["人工审核", "自动审核"], "default": "人工审核" },
+    "selectionReviewMode": { "label": "选品审核方式", "type": "choice", "options": ["人工审核", "自动审核"], "default": "人工审核" },
     "warehouse": {
       "default": "平台OGL 模式",
       "label": "仓库（所选店铺名下的仓库）",
@@ -34,15 +36,6 @@
       "type": "number",
       "min": 0.01,
       "max": 1000
-    },
-    "listedWithinDays": {
-      "default": "30",
-      "label": "最近上架天数（0=不限）",
-      "description": "只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选",
-      "type": "number",
-      "min": 0,
-      "max": 3650,
-      "step": 1
     },
     "finalButton": {
       "default": "确定上架到Ozon",
@@ -91,9 +84,10 @@
       "id": "ozon",
       "task": "ozon-image-pick-review.yaml",
       "join": "all",
+      "quick": ["rows", "reviewMode", "maxPerImage", "minCandidates", "maxSearchPages", "filters"],
       "inputs": {
         "rows": "{{terms.first.rowsFile}}",
-        "listedWithinDays": "{{input.listedWithinDays}}",
+        "reviewMode": "{{input.selectionReviewMode}}",
         "maxPerImage": "{{input.maxPerImage}}"
       },
       "x": 340,
@@ -105,6 +99,7 @@
       "join": "all",
       "inputs": {
         "source": "{{ozon.runId}}",
+        "reviewMode": "{{input.reviewMode}}",
         "shop": "{{input.shop}}"
       },
       "x": 640,
@@ -114,12 +109,14 @@
       "id": "erp",
       "task": "maozi-batch-list.yaml",
       "join": "all",
+      "quick": ["reviewMode"],
       "inputs": {
+        "reviewMode": "{{input.reviewMode}}",
         "shop": "{{input.shop}}",
         "warehouse": "{{input.warehouse}}",
         "priceFactor": "{{input.priceFactor}}",
         "strikeFactor": "{{input.strikeFactor}}",
-        "sku": "{{sku_check.all.sku}}",
+        "source": "{{sku_check.runId}}",
         "finalButton": "{{input.finalButton}}"
       },
       "x": 940,

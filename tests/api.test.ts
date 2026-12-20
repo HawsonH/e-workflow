@@ -242,6 +242,22 @@ describe('schedules', () => {
 })
 
 describe('interactive session', () => {
+  it('validates and saves a persistent 1688 login under its fixed profile', async () => {
+    const page = { url: () => 'https://www.1688.com/', frames: () => [], isClosed: () => false }
+    const context = { cookies: async () => [{ name: '_nk_', value: 'account', expires: -1 }, { name: 'cookie2', value: 'session', expires: -1 }], pages: () => [page] }
+    const session = { id: 's-persistent-test', url: 'https://s.1688.com', profile: 'ali1688', browser: null, context, page, savedAt: null, saveError: null }
+    const sessions = (a.manager as any).sessions as Map<string, unknown>
+    sessions.set(session.id, session)
+    try {
+      expect((await api('/api/sessions/s-persistent-test/save', { method: 'POST', body: JSON.stringify({ profile: 'different' }) })).status).toBe(400)
+      page.url = () => 'https://login.1688.com/'
+      expect((await api('/api/sessions/s-persistent-test/save', { method: 'POST', body: JSON.stringify({ profile: 'ali1688' }) })).status).toBe(409)
+      expect(session.saveError).toContain('请先完成')
+      page.url = () => 'https://www.1688.com/'
+      expect((await api('/api/sessions/s-persistent-test/save', { method: 'POST', body: JSON.stringify({ profile: 'ali1688' }) })).status).toBe(200)
+      expect((await api('/api/logins')).json.ali1688VerifiedAt).toBeTruthy()
+    } finally { sessions.delete(session.id) }
+  })
   it('automatically overwrites the named profile during the session and on close', async () => {
     const open = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ url: `${fixture.url}/form`, profile: 'auto-profile' }) })
     expect(open.status).toBe(201)
@@ -257,6 +273,25 @@ describe('interactive session', () => {
     expect(state).toContain('second')
     expect(state).not.toContain('first')
     await api('/api/profiles/auto-profile', { method: 'DELETE' })
+  }, 60_000)
+
+  it('saves previously visited origins without opening temporary pages', async () => {
+    const open = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ url: `${fixture.url}/form`, profile: 'quiet-profile' }) })
+    const id = open.json.id as string
+    const page = a.manager.livePage(id)!
+    await page.evaluate(() => localStorage.setItem('first-origin', 'kept'))
+    await (a.manager as any).sweepSessions()
+    const otherOrigin = fixture.url.replace('127.0.0.1', 'localhost')
+    await page.goto(`${otherOrigin}/form`)
+    await page.evaluate(() => localStorage.setItem('second-origin', 'saved'))
+    let addedPages = 0
+    page.context().on('page', () => { addedPages++ })
+    await (a.manager as any).sweepSessions()
+    const saved = readFileSync(join(root, 'profiles', 'quiet-profile.json'), 'utf8')
+    expect(saved).toContain('second-origin')
+    expect(saved).toContain('first-origin')
+    expect(addedPages).toBe(0)
+    await api(`/api/sessions/${id}`, { method: 'DELETE' })
   }, 60_000)
 
   it('streams frames and obeys clicks, typing and navigation over the socket', async () => {

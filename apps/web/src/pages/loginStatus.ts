@@ -25,13 +25,13 @@ export interface Notice {
 
 export const WAITING: Notice = {
   tone: 'info',
-  text: '登录不会自动保存。在浏览器窗口或下面的画面里完成登录后，点“保存登录态”，任务才能用上这次登录。',
+  text: '登录完成后可点击“保存登录态”立即保存；普通登录会话也会定时保存。',
 }
 
 /** `leftLogin`: the page showed a sign-in page earlier and no longer does, which usually means the login worked. */
 export function noticeFor(saved: Saved | null, leftLogin: boolean): Notice {
   if (!saved) {
-    return leftLogin ? { tone: 'ok', text: '页面已经离开登录页，看起来登录成功了。点“保存登录态”保存，任务才能用上这次登录。' } : WAITING
+    return leftLogin ? { tone: 'info', text: '页面已离开登录页，请点击“保存登录态”立即保存并检查登录状态。' } : WAITING
   }
   const head = `已保存为 ${saved.name}（${fmtTime(new Date(saved.at).toISOString())}）`
   const done = '不再需要时点右上角的 X 关闭会话。'

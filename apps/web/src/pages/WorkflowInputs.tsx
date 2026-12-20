@@ -115,7 +115,7 @@ function InputRow({
   const value = values[info.name] ?? ''
   return (
     <div className="wf-input">
-      <label>
+      <div>
         <span className="wf-input-head">
           <FieldHead info={info} />
           {onPin && (
@@ -135,7 +135,7 @@ function InputRow({
           )}
         </span>
         <TypedField info={info} value={value} onChange={onChange} />
-      </label>
+      </div>
       <PickControl info={info} all={all} values={values} env={env} onChange={onPick} />
       {opts.length > 0 && (
         <select

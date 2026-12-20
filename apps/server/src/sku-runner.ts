@@ -26,7 +26,10 @@ export async function runSkuCheck(task: Task, opts: Options): Promise<RunResult>
     if (!listings.length) continue
     candidates.push({ key: sku, sku, term: spec.shop, title: String(row.title ?? ''), url: String(row.url ?? ''), sales: null, turnover: null, isNew: false, listedAt: null, reasons: ['已上架店铺：' + listings.map((l) => l.shop).join('、')], decision: 'pending' })
   }
-  if (candidates.length) {
+  if (spec.reviewMode && !['人工审核', '自动审核'].includes(spec.reviewMode)) throw new Error('审核方式只能是人工审核或自动审核')
+  if (candidates.length && spec.reviewMode === '自动审核') {
+    writeReview(opts.files, { status: 'done', candidates: candidates.map((c) => ({ ...c, decision: 'approved' })), updatedAt: new Date().toISOString(), action: 'skuDuplicate' })
+  } else if (candidates.length) {
     writeReview(opts.files, { status: 'awaiting', candidates, updatedAt: new Date().toISOString(), action: 'skuDuplicate' })
     while (!opts.signal.aborted) {
       const state = readReview(opts.files)

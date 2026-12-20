@@ -14,6 +14,20 @@ const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 describe('SKU database', () => {
+  it('automatically approves duplicate SKU checks when selected', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sku-')); roots.push(root)
+    const paths = createPaths(root); ensureDirs(paths)
+    const store = new Store(paths.db); const db = new SkuDatabase(store)
+    try {
+      db.record('old', [{ sku: '123', shop: 'old', status: '已上架' }])
+      const source = new RunFiles(join(paths.runs, 'source')); source.init(); source.appendItem({ sku: '123' })
+      const parsed = parseTask('name: check\nskuCheck: { source: source, shop: target, reviewMode: 自动审核 }')
+      if (!parsed.ok) throw new Error(parsed.errors.join(','))
+      const files = new RunFiles(join(paths.runs, 'check'))
+      expect((await runSkuCheck(parsed.task, { files, paths, db, signal: new AbortController().signal })).items).toBe(1)
+      expect(readReview(files)).toMatchObject({ status: 'done', candidates: [{ sku: '123', decision: 'approved' }] })
+    } finally { store.close() }
+  })
   it('claims and records each price stage independently per shop', () => {
     const root = mkdtempSync(join(tmpdir(), 'sku-')); roots.push(root)
     const paths = createPaths(root); ensureDirs(paths)

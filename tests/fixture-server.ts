@@ -237,15 +237,19 @@ export async function startFixture(port = 0): Promise<Fixture> {
     if (u.pathname === '/ozon-search') {
       // A stand-in for an ozon.ru search results page: one .tile-root[data-key] card per encoded
       // product, which tests/fake-extension.ts (loaded as a real extension) then mounts its widget onto.
-      const cards = parseOzonCards(u.searchParams.get('text') ?? '')
+      const pages = (u.searchParams.get('text') ?? '').split('|')
+      const page = Math.max(1, Number(u.searchParams.get('page') ?? 1))
+      const cards = parseOzonCards(pages[page - 1] ?? '')
       const body = cards
         .map(
           (c) =>
             `<div class="tile-root" data-key="mz-0-${c.sku}" data-fake='${esc(JSON.stringify({ sales: c.sales, turnover: c.turnover, isNew: c.isNew, listedAt: c.listedAt, failFav: c.flag === 'fail' }))}'>` +
-            `<a href="/product/item-${c.sku}/">Item ${c.sku}</a></div>`,
+            `<a href="/product/item-${c.sku}/">${c.isNew && c.flag !== 'pluginonly' ? '<section><div style="background: rgb(0, 160, 80)"><div title="Новинка">Новинка</div></div></section>' : ''}Item ${c.sku}</a>${c.flag === 'reviews' ? '<span>1 515 отзывов</span>' : c.flag === 'reviewszh' ? '<span>1,515 评价</span>' : ''}</div>`,
         )
         .join('')
-      return html(shell('ozon search', `<div id="search-results">${body}</div>`))
+      const next = page < pages.length ? `<a rel="next" href="?text=${encodeURIComponent(pages.join('|'))}&amp;page=${page + 1}">Next</a>` : ''
+      const later = u.searchParams.get('loadmore') === '1' ? `<script>setTimeout(() => { const card = document.createElement('div'); card.className = 'tile-root'; card.dataset.key = 'mz-0-1999'; card.dataset.fake = JSON.stringify({sales:'300',turnover:'+0%',isNew:false}); card.innerHTML = '<a href="/product/item-1999/">Item 1999</a>'; document.getElementById('search-results').appendChild(card) }, 2500)</script>` : ''
+      return html(shell('ozon search', `<div id="search-results">${body}</div>${next}${later}`))
     }
 
     if (u.pathname === '/dbe-search') {

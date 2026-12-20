@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dbeTokenFromState, hasDbeLoginKey } from './dbe-plugin'
 import { erpTokenFromState } from './ozon-runner'
@@ -36,6 +36,17 @@ const KNOWN_SITES: LoginSite[] = [
   { profile: 'ozon-seller-16', kind: 'seller', label: 'Lotmi 卖家后台', url: 'https://seller.lotmi-market.com/app/postings/fbs' },
 ]
 
+export function persistentLoginVerifiedAt(paths: Paths, profile: string): string | null {
+  try { const data = JSON.parse(readFileSync(join(paths.data, 'persistent-login-status.json'), 'utf8')) as Record<string, string>; return typeof data[profile] === 'string' ? data[profile] : null } catch { return null }
+}
+export function markPersistentLoginVerified(paths: Paths, profile: string): void {
+  const file = join(paths.data, 'persistent-login-status.json')
+  let data: Record<string, string> = {}
+  try { data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string> } catch { /* first verification */ }
+  data[profile] = new Date().toISOString()
+  writeFileSync(file, JSON.stringify(data))
+}
+
 export interface LoginStatus {
   profile: string
   label: string
@@ -72,10 +83,10 @@ export function listLogins(paths: Paths): LoginStatus[] {
     saved.delete(site.profile)
     if (site.kind === 'seller') {
       const profileDir = join(paths.extProfiles, site.profile)
-      const verified = sellerCache !== null && sellerCache.shops.length > 0
+      const verifiedAt = persistentLoginVerifiedAt(paths, site.profile) ?? (sellerCache?.shops.length ? sellerCache.updatedAt : null)
       return {
         profile: site.profile, label: site.label, url: site.url, saved: existsSync(profileDir),
-        savedAt: verified ? sellerCache.updatedAt : null, tokenOk: null, persistent: true, verifiedAt: verified ? sellerCache.updatedAt : null,
+        savedAt: verifiedAt, tokenOk: null, persistent: true, verifiedAt,
       }
     }
     return {

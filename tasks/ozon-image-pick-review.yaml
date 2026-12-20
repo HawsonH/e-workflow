@@ -2,21 +2,27 @@ name: Ozon 图片选品（复核后收藏）
 description: 按表格行逐图搜索，使用 Ozon 选品规则筛选并复核收藏。
 inputs:
   rows: { label: 图片行清单 }
-  listedWithinDays: { label: 最近上架天数（0=不限）, type: number, min: 0, max: 3650, step: 1, default: "30" }
+  reviewMode: { label: 选品审核方式, description: 自动审核直接通过符合条件的候选，并遵守每张图片最多批准数。, type: choice, options: ["人工审核", "自动审核"], default: "人工审核" }
+  minCandidates: { label: 每张图片最少候选商品数, type: number, min: 1, max: 500, step: 1, default: "1" }
+  maxSearchPages: { label: 每张图片最多搜索页数, type: number, min: 1, max: 100, step: 1, default: "10" }
+  filters: { label: 选品筛选条件, default: '{"mode":"and","groups":[{"mode":"or","conditions":[{"field":"newBadge"},{"field":"sales","min":200}]}]}' }
+  listedWithinDays: { label: 原上架天数参数（已停用）, description: 为兼容旧工作流保留，不再按上架天数筛选。, type: number, min: 0, max: 3650, step: 1, default: "0" }
   maxPerImage: { label: 每张图片最多跟卖商品数, type: number, min: 1, max: 500, step: 1, default: "5" }
 ozon:
   plugin: maozi
   terms: image
   imageRows: "${input.rows}"
+  reviewMode: "${input.reviewMode}"
+  minCandidates: "${input.minCandidates}"
+  maxSearchPages: "${input.maxSearchPages}"
+  filters: "${input.filters}"
   maxPerImage: "${input.maxPerImage}"
   extension: extensions/maozi-plugin-3.5.1
   profile: ozon-edge
-  # 工作台专用俄罗斯出口，和表格跟卖选品保持一致。
   erpLogin: maozierp
   rules:
     newBadge: true
     monthlySalesMin: 200
-    listedWithinDays: "${input.listedWithinDays}"
   review: true
   favorite: true
   limits:

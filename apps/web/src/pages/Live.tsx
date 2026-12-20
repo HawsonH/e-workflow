@@ -43,7 +43,7 @@ export function Live({ runs, arg, go, toast }: Shared) {
   ]
   const current = targets.find((t) => t.id === arg) ?? null
   const session = current?.kind === 'session' ? sessions.find((s) => s.id === current.id) : undefined
-  const persistent1688 = session?.profile === 'ali1688' && session.url === 'https://s.1688.com'
+  const persistentLogin = session?.profile === 'ali1688' || session?.profile === 'ozon-seller-16'
   const pageUrl = page.id === current?.id ? page.url : ''
   const saved = current ? (savedStore.get(current.id) ?? null) : null
   const leftLogin = current !== null && loginSeen === current.id && pageUrl !== '' && !looksLikeLogin(pageUrl)
@@ -134,9 +134,9 @@ export function Live({ runs, arg, go, toast }: Shared) {
         )}
         {current?.kind === 'session' && (
           <>
-            {!persistent1688 && <button className={`btn${saved ? '' : ' primary'}`} onClick={() => setSaveOpen(true)} title="把当前登录状态保存下来供任务使用">
+            <button className={`btn${saved ? '' : ' primary'}`} onClick={() => setSaveOpen(true)} title="把当前登录状态保存下来供任务使用">
               <KeyRound size={15} /> 保存登录态
-            </button>}
+            </button>
             <button className="btn icon danger" onClick={() => void close(current.id)} title="关闭会话" aria-label="关闭会话">
               <X size={15} />
             </button>
@@ -146,7 +146,7 @@ export function Live({ runs, arg, go, toast }: Shared) {
       {current?.kind === 'session' && (
         <div className={`login-note ${notice.tone}`} role="status">
           {notice.tone === 'ok' ? <CircleCheck size={15} /> : notice.tone === 'warn' ? <TriangleAlert size={15} /> : <Info size={15} />}
-          <span>{persistent1688 ? '1688 登录状态会保存在当前浏览器配置中。登录完成后，请关闭此会话，再运行工作流进行登录自检。' : notice.text}</span>
+          <span>{session?.saveError ? '保存失败：' + session.saveError : persistentLogin && saved ? '登录信息已保存并通过页面检查。关闭此会话后可运行工作流，或返回登录状态查看。' : saved ? notice.text : persistentLogin ? '登录完成后请点击“保存登录态”确认状态；浏览器配置也会保留登录信息。' : session?.savedAt ? '已自动保存（' + fmtTime(session.savedAt) + '），可点击“保存登录态”立即保存并检查。' : notice.text}</span>
         </div>
       )}
       <div className="content flush" style={{ flexDirection: 'column' }}>
@@ -157,7 +157,10 @@ export function Live({ runs, arg, go, toast }: Shared) {
             onEnded={reloadSessions}
             onMeta={(url) => {
               setPage({ id: current.id, url })
-              if (looksLikeLogin(url)) setLoginSeen(current.id)
+              if (looksLikeLogin(url)) {
+                setLoginSeen(current.id)
+                if (savedStore.delete(current.id)) redraw((n) => n + 1)
+              }
             }}
           />
         ) : (
@@ -181,6 +184,7 @@ export function Live({ runs, arg, go, toast }: Shared) {
           id={current.id}
           initialName={session?.profile || suggestedName(pageUrl)}
           pageUrl={pageUrl}
+          fixedName={!!persistentLogin}
           onClose={() => setSaveOpen(false)}
           onSaved={(name) => onSaved(current.id, name)}
           toast={toast}
@@ -190,10 +194,11 @@ export function Live({ runs, arg, go, toast }: Shared) {
   )
 }
 
-function SaveDialog({ id, initialName, pageUrl, onClose, onSaved, toast }: {
+function SaveDialog({ id, initialName, pageUrl, fixedName, onClose, onSaved, toast }: {
   id: string
   initialName: string
   pageUrl: string
+  fixedName: boolean
   onClose: () => void
   onSaved: (name: string) => void
   toast: Shared['toast']
@@ -214,7 +219,7 @@ function SaveDialog({ id, initialName, pageUrl, onClose, onSaved, toast }: {
   }
   return (
     <Dialog title="保存登录态" onClose={onClose} actions={<><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!ok} onClick={() => void submit()}>保存</button></>}>
-      <label>名称<input className="field" list="saved-profiles" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && void submit()} />
+      <label>名称<input className="field" list="saved-profiles" autoFocus value={name} readOnly={fixedName} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && void submit()} />
         <datalist id="saved-profiles">{profiles.map((p) => <option key={p.name} value={p.name} />)}</datalist>
       </label>
       {looksLikeLogin(pageUrl) && <span className="bad-text">当前仍是登录页，请在登录成功、进入后台后再保存。</span>}

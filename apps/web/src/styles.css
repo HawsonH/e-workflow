@@ -1402,6 +1402,10 @@ table.grid td.actions {
   gap: 5px;
   margin-top: 6px;
   cursor: default;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .wf-node-field {
@@ -1409,6 +1413,16 @@ table.grid td.actions {
   gap: 2px;
   min-width: 0;
 }
+
+.ozon-filter-editor { display: grid; gap: 6px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); font-size: 11px; }
+.ozon-filter-group { display: grid; gap: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 5px; }
+.ozon-filter-mode { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ozon-filter-mode select { min-width: 0; flex: 1; }
+.ozon-filter-editor select, .ozon-filter-editor input { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; padding: 4px; font-size: 11px; }
+.ozon-filter-editor button { border: 0; background: transparent; color: var(--accent); cursor: pointer; font-size: 11px; white-space: nowrap; }
+.ozon-filter-condition { display: grid; gap: 4px; }
+.ozon-filter-range { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.ozon-filter-add { justify-self: start; padding: 3px 0; }
 
 .wf-node-label {
   font-size: 11px;

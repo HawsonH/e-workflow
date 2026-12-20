@@ -133,6 +133,7 @@ const fillScaledArgs = z.strictObject({
 
 export interface ErpListArgs {
   skus: string
+  source?: string
   shop: string
   warehouse: string
   priceFactor: number | string
@@ -144,7 +145,8 @@ export interface ErpListArgs {
 }
 
 const erpListArgs: z.ZodType<ErpListArgs> = z.strictObject({
-  skus: z.string().min(1),
+  skus: z.string(),
+  source: z.string().optional(),
   shop: z.string().min(1),
   warehouse: z.string().default('不选择仓库'),
   priceFactor: z.union([z.number(), z.string().min(1)]).default(3),
@@ -226,6 +228,10 @@ export interface RawOzonSpec {
   terms: string
   imageRows?: string
   maxPerImage?: string
+  minCandidates?: string
+  maxSearchPages?: string
+  filters?: string
+  reviewMode?: string
   separator: string
   searchUrl: string
   extension: string
@@ -247,6 +253,10 @@ const rawOzonSpecObject = z.strictObject({
   terms: z.string().min(1),
   imageRows: z.string().min(1).optional(),
   maxPerImage: z.string().min(1).optional(),
+  minCandidates: z.string().min(1).optional(),
+  maxSearchPages: z.string().min(1).optional(),
+  filters: z.string().min(1).optional(),
+  reviewMode: z.string().min(1).optional(),
   separator: z.string().min(1).default('；'),
   searchUrl: z.string().min(1).default('https://www.ozon.ru/search/?text={term}'),
   extension: z.string().min(1),
@@ -700,7 +710,7 @@ export interface Task {
   priceMatch?: PriceMatchSpec
   ali1688PriceMatch?: { rows: string; cards: number | string; mode: string; prefetch: number; maxRows?: number; profile: string; proxy?: string; extension?: string; headless: boolean; timeoutMs: number; baseUrl: string; limits: { scrollTimes: number; scrollDelay: number; annotateTimeout: number; antibotTimeout: number } }
   sheetMerge?: { clean: string; ozon: string; ali: string }
-  skuCheck?: { source: string; shop: string }
+  skuCheck?: { source: string; shop: string; reviewMode?: string }
   skuRecord?: { listing: string; source: string }
   ali1688Image?: Ali1688ImageSpec
   ali1688Detail?: Ali1688DetailSpec
@@ -781,7 +791,7 @@ const taskSchema = z
       }).default({ scrollTimes: 15, scrollDelay: 1000, annotateTimeout: 7200000, antibotTimeout: 600000 }),
     }).optional(),
     sheetMerge: z.strictObject({ clean: z.string().min(1), ozon: z.string(), ali: z.string() }).optional(),
-    skuCheck: z.strictObject({ source: z.string().min(1), shop: z.string().min(1) }).optional(),
+    skuCheck: z.strictObject({ source: z.string().min(1), shop: z.string().min(1), reviewMode: z.string().optional() }).optional(),
     skuRecord: z.strictObject({ listing: z.string(), source: z.string().min(1) }).optional(),
     ali1688Image: ali1688ImageSchema.optional(),
     ali1688Detail: ali1688DetailSchema.optional(),

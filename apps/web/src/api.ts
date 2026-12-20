@@ -518,7 +518,7 @@ export const api = {
   deleteWorkflowRun: (id: string) => call<void>('DELETE', `/api/workflow-runs/${q(id)}`),
 
   profiles: () => call<Profile[]>('GET', '/api/profiles'),
-  logins: () => call<{ sites: LoginStatus[] }>('GET', '/api/logins'),
+  logins: () => call<{ sites: LoginStatus[]; ali1688VerifiedAt: string | null }>('GET', '/api/logins'),
   check1688Login: () => call<{ authenticated: boolean; reason: string | null }>('GET', '/api/logins/ali1688'),
   deleteProfile: (name: string) => call<void>('DELETE', `/api/profiles/${q(name)}`),
   sessions: () => call<SessionInfo[]>('GET', '/api/sessions'),

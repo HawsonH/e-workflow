@@ -5,14 +5,14 @@ import { checkFailure, looksLikeLogin, noticeFor, type Saved, suggestedName, WAI
 const saved = (check: Saved['check'], name = 'maozierp'): Saved => ({ id: 's-1', name, at: new Date('2026-11-29T02:10:00').getTime(), check })
 
 describe('noticeFor', () => {
-  it('tells the user that nothing is saved by logging in', () => {
+  it('explains automatic and manual saving', () => {
     expect(noticeFor(null, false)).toBe(WAITING)
-    expect(WAITING.text).toContain('不会自动保存')
+    expect(WAITING.text).toContain('定时保存')
   })
 
   it('says to save once the page has left the sign-in page', () => {
     const n = noticeFor(null, true)
-    expect(n.tone).toBe('ok')
+    expect(n.tone).toBe('info')
     expect(n.text).toContain('保存登录态')
   })
 

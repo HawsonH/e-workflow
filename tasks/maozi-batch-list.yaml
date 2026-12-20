@@ -1,6 +1,6 @@
 name: 毛子ERP批量上架
 site: maozierp
-description: 把上一个节点复核通过的商品，一次性从毛子ERP收藏夹上架到 Ozon，并用 ERP 自己的"上架记录"核对结果。先在任务页登录 ozon.maozierp.com，保存为 maozierp。
+description: 把复核通过的商品每 50 个分一组，从毛子ERP收藏夹分轮上架，并用 ERP 上架记录核对结果。
 
 # 节点 3：把上一个节点复核通过的商品，一次性从毛子ERP收藏夹上架到 Ozon，并用 ERP 自己的"上架记录"核对结果。
 #
@@ -13,7 +13,9 @@ description: 把上一个节点复核通过的商品，一次性从毛子ERP收�
 # 结果：每个 SKU 一行：上架成功 / 已上架 / 上架失败 / 未确认 / 未找到 / 演练未提交。
 #       只要有一个 SKU 没上架成功，整个节点就算失败，原因写在错误信息里；不会再因为"弹窗关了"就报成功。
 inputs:
-  sku: { label: 要上架的商品 SKU, description: "多个用逗号、分号或空格隔开，不能留空；工作流里接 {{ozon.all.sku}}，自动取上一个节点复核通过的商品。" }
+  sku: { label: 要上架的商品 SKU, description: 多个用逗号分隔；工作流可直接使用上游运行记录。, default: "" }
+  source: { label: 上游 SKU 运行记录, description: 工作流自动读取去重结果并分组上架。, default: "" }
+  reviewMode: { label: SKU重复审核方式, description: 控制 SKU 数据库检查节点的重复提示；选品审核在 Ozon 选品节点单独设置。, type: choice, options: ["人工审核", "自动审核"], default: "人工审核" }
   shop: { label: 上架店铺, pick: shop }
   warehouse: { label: 仓库, description: 所选店铺名下的仓库。, default: "不选择仓库", pick: warehouse, of: shop }
   priceFactor: { label: 售价倍数, description: 售价 = 原售价 x 这个倍数。, type: number, min: 0.01, max: 1000, default: 3 }
@@ -31,7 +33,7 @@ start: https://ozon.maozierp.com/#/product/favorite
 # 所有页面操作都在 erpList 这一步里（apps/server/src/erp-listing.ts），选择器已在真实的 ozon.maozierp.com 上核对过（2026-11-28/29）：
 #  - 收藏夹是 vxe-table。固定的"操作"列会把每一行再画一遍，所以只读滚动区（.vxe-table--main-wrapper）。
 #  - 列按位置定位：第 1 列复选框，第 4 列 SKU，第 8 列"上架状态"。复选框不是 <input>，是 .vxe-cell--checkbox。
-#  - 勾选状态不跨分页保留，所以一批商品必须在同一页勾完。每页改成 20 条；目标商品分散在几页时，分几轮提交，最多 5 轮。
+#  - 勾选状态不跨分页保留，每组最多 50 个，按收藏夹页面分轮提交；前几页未找到时逐 SKU 查询。
 #  - 弹窗根节点是 .follow-listing-modal。打开时已经勾了一家店铺，先全部取消，再只勾要的那一家，所以结果不依赖弹窗的初始状态。
 #  - 弹窗里每个商品一行：第 4 列"原售价"（人民币），第 5 列"我的售价"，第 6 列"我的划线价"。
 #    每一行按自己的原售价乘倍数：售价保留两位小数，划线价取整。划线价必须大于售价，否则弹窗会报"请完善表单信息"。
@@ -41,6 +43,7 @@ steps:
   - waitFor: ".vxe-table--main-wrapper tr.vxe-body--row"
   - erpList:
       skus: "${input.sku}"
+      source: "${input.source}"
       shop: "${input.shop}"
       warehouse: "${input.warehouse}"
       priceFactor: "${input.priceFactor}"

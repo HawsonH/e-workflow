@@ -22,6 +22,7 @@ import { Tip } from '../ui'
 import { PickControl, usePickEnv } from './PickControls'
 import { useSheetDrop } from './SheetPicker'
 import { TypedField } from './TypedInput'
+import { OzonFiltersEditor } from './OzonFilters'
 import { fieldEdges, portBinding, type FlowEdge, type FlowNode, type NodeFace, paramNameOf, resolvedValues, toFlow, visibleInputs } from './workflowGraph'
 
 /** Drag payload MIME for "drag a task from the side panel onto the canvas". Kept off the browser's
@@ -92,7 +93,9 @@ function NodeControls({ face, values, node, task }: { face: NodeFace; values: Re
                 {boundTo && <Link2 size={10} className="wf-node-link" aria-label={`来自工作流输入 ${boundTo}`} />}
               </span>
             </Tip>
-            {face.readOnly ? (
+            {face.readOnly && info.name === 'filters' && info.label === '选品筛选条件' ? (
+              <OzonFiltersEditor value={value || info.default || ''} onChange={() => {}} readOnly />
+            ) : face.readOnly ? (
               <span className="wf-node-value mono" title={value}>
                 {value === '' ? (info.default !== null ? `默认：${info.default}` : '') : value}
               </span>
@@ -112,12 +115,13 @@ function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
   const face = data.face
   const [expanded, setExpanded] = useState(false)
   const [showOutputs, setShowOutputs] = useState(false)
+  const [showInputs, setShowInputs] = useState(false)
   const updateInternals = useUpdateNodeInternals()
   const outputs = data.outputs ?? []
   const edges = useEdges<FlowEdge>()
   const linkedOutputs = edges.filter((e) => e.source === id && e.id.startsWith('binding:')).map((e) => (e.sourceHandle ?? '').slice(7))
   const shownOutputs = outputs.filter((field, i) => showOutputs || i < 8 || linkedOutputs.includes(field))
-  useEffect(() => { updateInternals(id) }, [id, updateInternals, expanded, showOutputs, outputs.length, face?.all.length, linkedOutputs.join('|')])
+  useEffect(() => { updateInternals(id) }, [id, updateInternals, expanded, showOutputs, showInputs, outputs.length, face?.all.length, linkedOutputs.join('|')])
   const hasFace = face !== undefined && face.infos.length > 0
   const takesSheet = hasFace && face.infos.some((i) => i.pick === 'workbook')
   const drop = useSheetDrop(
@@ -160,10 +164,11 @@ function TaskNode({ id, data, selected }: NodeProps<FlowNode>) {
       <div className="wf-node-ports">
         <div className="wf-port-column">
           <span className="wf-port-heading">输入</span>
-          {(face?.all ?? []).map((info) => <div className="wf-port-row wf-port-input" key={info.name} title={info.label ?? info.name}>
+          {(face?.all ?? []).filter((info, i) => showInputs || i < 6 || !!portBinding(data.inputs[info.name] ?? '')).map((info) => <div className="wf-port-row wf-port-input" key={info.name} title={info.label ?? info.name}>
             <Handle type="target" position={Position.Left} id={'input:' + info.name} />
             <span>{info.label ?? info.name}</span>{portBinding(data.inputs[info.name] ?? '') && <Link2 size={10} />}
           </div>)}
+          {(face?.all.length ?? 0) > 6 && <button className="wf-port-more nodrag" onClick={() => setShowInputs(!showInputs)}>{showInputs ? '收起输入' : '更多输入'}</button>}
         </div>
         <div className="wf-port-column wf-port-output-column">
           <span className="wf-port-heading">输出</span>

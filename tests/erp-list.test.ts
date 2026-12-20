@@ -28,9 +28,9 @@ describe('parseSkus', () => {
     expect(() => parseSkus(' , ; ')).toThrow(/没有可上架的 SKU/)
   })
 
-  it('refuses more than the limit', () => {
+  it('accepts more than one group of SKUs', () => {
     const many = Array.from({ length: MAX_SKUS + 1 }, (_, i) => String(1000 + i)).join(',')
-    expect(() => parseSkus(many)).toThrow(/最多上架/)
+    expect(parseSkus(many)).toHaveLength(MAX_SKUS + 1)
     expect(parseSkus(many.split(',').slice(0, MAX_SKUS).join(','))).toHaveLength(MAX_SKUS)
   })
 })
@@ -87,6 +87,7 @@ interface Opts {
   priceFactor?: string
   strikeFactor?: string
   finalButton?: string
+  source?: string
 }
 
 const yamlOf = (skus: string, o: Opts = {}) => `
@@ -98,6 +99,7 @@ steps:
   - waitFor: ".vxe-table--main-wrapper tr.vxe-body--row"
   - erpList:
       skus: ${JSON.stringify(skus)}
+      source: ${JSON.stringify(o.source ?? '')}
       shop: ${JSON.stringify(o.shop ?? 'zqwanju shop')}
       warehouse: ${JSON.stringify(o.warehouse ?? '不选择仓库')}
       priceFactor: ${JSON.stringify(o.priceFactor ?? '3')}
@@ -146,6 +148,37 @@ describe('erpList: factors are checked before any page is touched', () => {
 })
 
 describe('erpList: real listing', () => {
+  it('splits 51 products into groups and records every successful SKU once', async () => {
+    fixture.erp.products = Array.from({ length: 51 }, (_, i) => ({ sku: String(2000 + i), price: 10, listed: false }))
+    const { result, items, logs } = await run(fixture.erp.products.map((p) => p.sku).join(','))
+    expect(result.status).toBe('succeeded')
+    expect(items).toHaveLength(51)
+    expect(new Set(items.map((item) => item.sku)).size).toBe(51)
+    expect(items.every((item) => item.status === '上架成功')).toBe(true)
+    expect(logs.join('\n')).toContain('开始第 2/2 组')
+    expect(fixture.erp.submissions.flatMap((s) => s.rows)).toHaveLength(51)
+  }, 120_000)
+
+  it('stops later groups when an earlier submission cannot be confirmed', async () => {
+    fixture.erp.products = Array.from({ length: 51 }, (_, i) => ({ sku: String(3000 + i), price: 10, listed: false }))
+    fixture.erp.outcome = 'silent'
+    const { result, items } = await run(fixture.erp.products.map((p) => p.sku).join(','))
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('后续组未提交')
+    expect(items.find((item) => item.sku === '3050')?.status).toBe('未提交')
+    expect(fixture.erp.submissions.flatMap((s) => s.rows).some((row) => row.sku === '3050')).toBe(false)
+    expect(items.some((item) => item.status === '未确认')).toBe(true)
+  }, 120_000)
+
+  it('reads SKU rows from the upstream run rather than a long inline list', async () => {
+    const source = new RunFiles(join(paths.runs, 'sku-source-test'))
+    source.init()
+    source.appendItem({ sku: '1002' })
+    source.appendItem({ sku: '1003' })
+    const { result, items } = await run('', { source: 'sku-source-test' })
+    expect(result.status).toBe('succeeded')
+    expect(items.map((item) => item.sku)).toEqual(['1002', '1003'])
+  }, 60_000)
   it('lists several SKUs with one submit, each row priced from its own original price', async () => {
     const { result, items, byStatus, files } = await run('1002,1003,1004', { warehouse: 'ogl' })
     expect(result).toMatchObject({ status: 'succeeded', items: 3, errors: 0 })

@@ -19,7 +19,7 @@
       "of": "tab"
     },
     "selectedTerms": {
-      "default": "[\"очки для лыж\",\"балаклава\",\"перчатки для лыж\"]",
+      "default": "[\"рюкзак туристический\",\"рюкзак 30 литров\"]",
       "label": "演示关键词",
       "pick": "terms",
       "of": "columns"
@@ -28,6 +28,24 @@
       "default": "Hiiot",
       "label": "上架店铺（登录毛子ERP后自动读取）",
       "pick": "shop"
+    },
+    "reviewMode": {
+      "default": "人工审核",
+      "label": "SKU重复审核方式",
+      "type": "choice",
+      "options": [
+        "人工审核",
+        "自动审核"
+      ]
+    },
+    "selectionReviewMode": {
+      "default": "自动审核",
+      "label": "选品审核方式",
+      "type": "choice",
+      "options": [
+        "人工审核",
+        "自动审核"
+      ]
     },
     "warehouse": {
       "default": "平台OGL 模式",
@@ -48,15 +66,6 @@
       "type": "number",
       "min": 0.01,
       "max": 1000
-    },
-    "listedWithinDays": {
-      "default": "30",
-      "label": "最近上架天数（0=不限）",
-      "description": "只排除已知上架时间早于此天数的商品；无日期仍可按新品标或月销量入选",
-      "type": "number",
-      "min": 0,
-      "max": 3650,
-      "step": 1
     },
     "finalButton": {
       "default": "确定上架到Ozon",
@@ -88,8 +97,16 @@
       "join": "all",
       "inputs": {
         "terms": "{{terms.first.terms}}",
-        "listedWithinDays": "{{input.listedWithinDays}}"
+        "reviewMode": "{{input.selectionReviewMode}}",
+        "minCandidates": "3"
       },
+      "quick": [
+        "terms",
+        "reviewMode",
+        "minCandidates",
+        "maxSearchPages",
+        "filters"
+      ],
       "x": 340,
       "y": 100
     },
@@ -99,6 +116,7 @@
       "join": "all",
       "inputs": {
         "source": "{{ozon.runId}}",
+        "reviewMode": "{{input.reviewMode}}",
         "shop": "{{input.shop}}"
       },
       "x": 640,
@@ -109,13 +127,17 @@
       "task": "maozi-batch-list.yaml",
       "join": "all",
       "inputs": {
+        "reviewMode": "{{input.reviewMode}}",
         "shop": "{{input.shop}}",
         "warehouse": "{{input.warehouse}}",
         "priceFactor": "{{input.priceFactor}}",
         "strikeFactor": "{{input.strikeFactor}}",
-        "sku": "{{sku_check.all.sku}}",
+        "source": "{{sku_check.runId}}",
         "finalButton": "{{input.finalButton}}"
       },
+      "quick": [
+        "reviewMode"
+      ],
       "x": 940,
       "y": 100
     },

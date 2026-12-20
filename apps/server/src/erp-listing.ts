@@ -2,7 +2,9 @@ import type { Page } from 'playwright'
 import { parseAmount, scaleAmount } from './amount'
 import { clip } from './bindings'
 import { fetchImportLogs, type ImportLog } from './erp'
-import type { Paths } from './paths'
+import { join } from 'node:path'
+import { RunFiles } from './output'
+import { SAFE_NAME, type Paths } from './paths'
 import type { ErpListArgs } from './schema'
 import { errMsg } from './util'
 
@@ -20,7 +22,6 @@ export const FINAL_CANCEL = '取 消'
 export const MAX_SKUS = 50
 /** The dialog shows at most this many products at once. */
 const PER_ROUND = 20
-const MAX_ROUNDS = 5
 const MAX_PAGES = 5
 
 /** How a SKU ended. The first three do not fail the node. */
@@ -60,7 +61,6 @@ export function parseSkus(text: string): string[] {
   }
   if (bad.length > 0) throw new Error(`SKU 只能是数字，这些不是：${bad.slice(0, 3).map((b) => clip(b, 20)).join('、')}`)
   if (out.length === 0) throw new Error('没有可上架的 SKU：上一个节点没有产出，或者没有商品通过复核')
-  if (out.length > MAX_SKUS) throw new Error(`一次最多上架 ${MAX_SKUS} 个 SKU，这次有 ${out.length} 个`)
   return out
 }
 
@@ -329,7 +329,35 @@ async function lookUp(env: ErpListEnv, sku: string, settle: number): Promise<Ver
 /* ---------------------------------------------------------------- the step */
 
 export async function runErpList(env: ErpListEnv, a: ErpListArgs): Promise<void> {
-  const skus = parseSkus(a.skus)
+  let skus: string[]
+  if (a.source?.trim()) {
+    const id = a.source.trim()
+    if (!SAFE_NAME.test(id)) throw new Error('无效的上游 SKU 运行记录')
+    const rows = new RunFiles(join(env.paths.runs, id)).readItems()
+    skus = parseSkus(rows.map((row) => String(row.sku ?? '')).join(','))
+  } else skus = parseSkus(a.skus)
+  const groups = Array.from({ length: Math.ceil(skus.length / MAX_SKUS) }, (_, i) => skus.slice(i * MAX_SKUS, (i + 1) * MAX_SKUS))
+  env.log('info', `共 ${skus.length} 个 SKU，分为 ${groups.length} 组，每组最多 ${MAX_SKUS} 个`)
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i]
+    env.log('info', `开始第 ${i + 1}/${groups.length} 组，共 ${group.length} 个 SKU`)
+    const recorded = new Set<string>()
+    try {
+      if (i > 0) {
+        await env.page.reload({ waitUntil: 'domcontentloaded' })
+        await env.page.locator(MAIN_ROWS).first().waitFor({ timeout: env.timeout }).catch(() => undefined)
+      }
+      await runErpGroup({ ...env, addItem: (row) => { recorded.add(String(row.sku)); env.addItem(row) }, shot: (name) => env.shot(groups.length === 1 ? name : `group-${i + 1}-${name}`) }, a, group)
+    } catch (error) {
+      const why = errMsg(error).split('\n')[0]
+      for (const sku of group.filter((sku) => !recorded.has(sku))) env.addItem({ sku, status: '未提交', detail: clip(why, 150), shop: a.shop.trim(), price: '', strikePrice: '' })
+      for (const sku of groups.slice(i + 1).flat()) env.addItem({ sku, status: '未提交', detail: `前一组处理失败，未继续提交：${clip(why, 150)}`, shop: a.shop.trim(), price: '', strikePrice: '' })
+      throw new Error(`第 ${i + 1}/${groups.length} 组处理失败：${why}；后续组未提交`)
+    }
+  }
+}
+
+async function runErpGroup(env: ErpListEnv, a: ErpListArgs, skus: string[]): Promise<void> {
   const priceFactor = factorOf(a.priceFactor, 'priceFactor')
   const strikeFactor = factorOf(a.strikeFactor, 'strikeFactor')
   if (strikeFactor <= priceFactor) throw new Error(`划线价的倍数（${strikeFactor}）必须大于售价的倍数（${priceFactor}）`)
@@ -359,14 +387,21 @@ export async function runErpList(env: ErpListEnv, a: ErpListArgs): Promise<void>
   let failure: unknown = null
 
   try {
-    for (let round = 1; round <= MAX_ROUNDS && remaining.length > 0; round++) {
+    for (let round = 1; remaining.length > 0; round++) {
       if (round > 1) {
         await env.page.reload({ waitUntil: 'domcontentloaded' })
         await env.page.locator(MAIN_ROWS).first().waitFor({ timeout: env.timeout }).catch(() => undefined)
       }
       await filterUnlisted(env, a.settle)
       await widenPage(env, a.settle)
-      const ticked = await tickTargets(env, remaining, a.settle)
+      let ticked = await tickTargets(env, remaining, a.settle)
+      if (ticked.length === 0) {
+        for (const sku of remaining) {
+          await searchBySku(env, sku, a.settle)
+          ticked = await tickTargets(env, [sku], a.settle)
+          if (ticked.length) break
+        }
+      }
       if (ticked.length === 0) {
         env.log('warn', `第 ${round} 轮在“未上架”列表里没有找到：${remaining.join('、')}`)
         break
@@ -397,6 +432,11 @@ export async function runErpList(env: ErpListEnv, a: ErpListArgs): Promise<void>
       submitting = []
       remaining = remaining.filter((s) => !ticked.includes(s))
       env.log('info', `第 ${round} 轮：${ticked.map((s) => `${s} ${results.get(s)?.status}`).join('；')}`)
+      if (ticked.some((sku) => !FINE.includes(results.get(sku)!.status))) {
+        for (const sku of remaining) finish(sku, { status: '未提交', detail: '本组有商品上架失败或结果未确认，已停止后续提交' })
+        remaining = []
+        break
+      }
     }
 
     for (const sku of remaining) {

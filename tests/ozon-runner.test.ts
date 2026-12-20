@@ -1,13 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Page } from 'playwright'
 import { RunFiles } from '../apps/server/src/output'
 import { createPaths, ensureDirs, type Paths } from '../apps/server/src/paths'
-import { parseListedAt, readReview, runOzonTask, searchUrlFor, submitReview, type ReviewState } from '../apps/server/src/ozon-runner'
+import { navigateOzonPage, parseListedAt, readReview, revealFavoriteCard, runOzonTask, searchUrlFor, submitReview, type ReviewState } from '../apps/server/src/ozon-runner'
 import { runPluginCallTask } from '../apps/server/src/plugin-runner'
 import { dbeTokenFromState } from '../apps/server/src/dbe-plugin'
 import { parseTask, type Task } from '../apps/server/src/schema'
+import { prepareTask } from '../apps/server/src/inputs'
 import { startFixture, type Fixture } from './fixture-server'
 import { writeFakeExtension } from './fake-extension'
 import { writeFakeDbeExtension } from './fake-dbe-extension'
@@ -71,9 +73,10 @@ interface Started {
   logs: string[]
 }
 
-function startOzon(body: string, o: { dir?: string } = {}): Started {
+function startOzon(body: string, o: { dir?: string; searchUrl?: string } = {}): Started {
   const profile = `p${++n}`
   const task = ozonTask(body, profile)
+  if (o.searchUrl) task.ozon!.searchUrl = o.searchUrl
   const files = new RunFiles(join(root, 'runs', o.dir ?? profile))
   const logs: string[] = []
   const resultPromise = runOzonTask(task, {
@@ -99,6 +102,138 @@ async function waitForReviewStatus(files: RunFiles, status: ReviewState['status'
 }
 
 describe('ozon selection', () => {
+  it('retries a timed-out navigation rather than accepting cards from the previous page', async () => {
+    const goto = vi.fn().mockRejectedValueOnce(new Error('page.goto: Timeout 30000ms exceeded')).mockResolvedValue(undefined)
+    const page = { goto, on: vi.fn(), off: vi.fn(), mainFrame: vi.fn(), title: vi.fn().mockResolvedValue(''), locator: vi.fn(() => ({ first: () => ({ innerText: vi.fn().mockResolvedValue('') }), count: vi.fn().mockResolvedValue(5) })) } as unknown as Page
+    const screenshot = vi.fn().mockResolvedValue(undefined)
+    await navigateOzonPage(page, 'https://example.com/search', { label: '搜索 SKU 123', cardSelector: '.card', timeout: 10, antibotTimeout: 10000, signal: new AbortController().signal, log: () => undefined, screenshot })
+    expect(goto).toHaveBeenCalledTimes(2)
+    expect(screenshot).toHaveBeenCalledTimes(1)
+  }, 10000)
+  it('continues if the requested page committed and product cards appeared despite the timeout', async () => {
+    let handler: ((frame: unknown) => void) | undefined
+    const frame = {}
+    const goto = vi.fn(async () => { handler?.(frame); throw new Error('Timeout 30000ms exceeded') })
+    const page = { goto, on: (_: string, cb: typeof handler) => { handler = cb }, off: vi.fn(), mainFrame: () => frame, title: vi.fn().mockResolvedValue(''), locator: () => ({ first: () => ({ innerText: vi.fn().mockResolvedValue('') }), count: vi.fn().mockResolvedValue(1) }) } as unknown as Page
+    await navigateOzonPage(page, 'https://example.com/search', { label: '搜索', cardSelector: '.card', timeout: 10, antibotTimeout: 10000, signal: new AbortController().signal, log: () => undefined, screenshot: async () => undefined })
+    expect(goto).toHaveBeenCalledTimes(1)
+  })
+  it('waits for verification if the timed-out navigation reached a challenge page', async () => {
+    let handler: ((frame: unknown) => void) | undefined
+    let checks = 0
+    const frame = {}
+    const goto = vi.fn(async () => { handler?.(frame); throw new Error('Timeout 30000ms exceeded') })
+    const page = { goto, on: (_: string, cb: typeof handler) => { handler = cb }, off: vi.fn(), mainFrame: () => frame, title: vi.fn(async () => ++checks <= 2 ? 'Antibot Challenge Page' : 'Search'), locator: () => ({ first: () => ({ innerText: vi.fn().mockResolvedValue('') }), count: vi.fn().mockResolvedValue(1) }), waitForLoadState: vi.fn().mockResolvedValue(undefined), reload: vi.fn().mockResolvedValue(undefined) } as unknown as Page
+    const logs: string[] = []
+    await navigateOzonPage(page, 'https://example.com/search', { label: '搜索', cardSelector: '.card', timeout: 10, antibotTimeout: 10000, signal: new AbortController().signal, log: (_level, message) => logs.push(message), screenshot: async () => undefined })
+    expect(goto).toHaveBeenCalledTimes(1)
+    expect(logs.join(' ')).toContain('遇到 Ozon 验证页面')
+    expect(logs.join(' ')).toContain('验证码已通过')
+  }, 10000)
+  it('reacquires a card that is replaced while scrolling it into view', async () => {
+    const scroll = vi.fn().mockRejectedValueOnce(new Error('Element is not attached to the DOM')).mockResolvedValue(undefined)
+    const heart = { waitFor: vi.fn().mockResolvedValue(undefined), count: vi.fn().mockResolvedValue(1) }
+    const card = { count: vi.fn().mockResolvedValue(1), scrollIntoViewIfNeeded: scroll, locator: () => ({ first: () => heart }) }
+    const page = { locator: () => ({ filter: () => ({ first: () => card }) }) } as unknown as Page
+    expect(await revealFavoriteCard(page, '.card', '123', 2, 0, new AbortController().signal)).toBe(true)
+    expect(scroll).toHaveBeenCalledTimes(2)
+  })
+  it('automatically approves matching candidates and records the review mode', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "9981:300:+0%:0;9982:10:+0%:0"
+  reviewMode: 自动审核
+  review: true
+  favorite: true
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`)
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems()).toMatchObject([{ sku: '9981', reviewed: false, reviewMode: '自动审核' }])
+    expect(logs.join('\n')).toContain('自动审核：通过 1 个候选')
+    expect(readReview(files)?.status).toBe('done')
+  }, 60_000)
+  it('waits for asynchronously appended search results before giving up', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "1998:300:+0%:0"
+  minCandidates: "2"
+  maxSearchPages: "2"
+  review: false
+  favorite: false
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`, { searchUrl: `${fixture.url}/ozon-search?text={term}&loadmore=1` })
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems().map((item) => item.sku)).toEqual(['1998', '1999'])
+    expect(logs.join('\n')).toContain('等待继续加载商品')
+  }, 60_000)
+  it('applies review-count filters using the actual product card text', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "9901:5:+0%:0:reviews;9902:5:+0%:0;9903:5:+0%:0:reviewszh"
+  filters: '{"mode":"and","groups":[{"mode":"and","conditions":[{"field":"reviews","min":1500,"max":1600}]}]}'
+  review: false
+  favorite: false
+  limits: { scrollTimes: 0 }
+`)
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems().map((item) => item.sku)).toEqual(['9901', '9903'])
+    expect(logs.join('\n')).toContain('评论数量 1 件')
+  }, 60_000)
+  it('continues to the next page, counts unique matching SKUs and retains their page for review', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "1001:5:+0%:1|1001:5:+0%:1;1002:250:+0%:0"
+  minCandidates: "2"
+  maxSearchPages: "3"
+  review: true
+  favorite: true
+  rules: { newBadge: true, monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`)
+    const review = await waitForReviewStatus(files, 'awaiting')
+    expect(review.candidates.map((c) => c.sku)).toEqual(['1001', '1002'])
+    expect(review.candidates[1].searchUrl).toContain('page=2')
+    expect(logs.join('\n')).toContain('继续搜索下一页')
+    submitReview(files, { [review.candidates[0].key]: 'skipped', [review.candidates[1].key]: 'approved' })
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems().map((item) => item.sku)).toEqual(['1002'])
+  }, 60_000)
+  it('keeps candidates and reports a shortfall when there is no next page', async () => {
+    const { resultPromise, files, logs } = startOzon(`
+  terms: "1003:5:+0%:1"
+  minCandidates: "2"
+  maxSearchPages: "3"
+  review: false
+  favorite: false
+  rules: { newBadge: true }
+  limits: { scrollTimes: 0 }
+`)
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems().map((item) => item.sku)).toEqual(['1003'])
+    expect(logs.join('\n')).toContain('目标 2，找到 1')
+  }, 60_000)
+  it('ignores the legacy listing-age input in both follow-sell tasks', () => {
+    for (const file of ['ozon-pick-review.yaml', 'ozon-image-pick-review.yaml']) {
+      const parsed = parseTask(readFileSync(join(process.cwd(), 'tasks', file), 'utf8'))
+      if (!parsed.ok) throw new Error(parsed.errors.join('; '))
+      const inputs: Record<string, string> = { listedWithinDays: '30' }
+      if (file.includes('image')) inputs.rows = '[]'
+      const prepared = prepareTask(parsed.task, inputs).task
+      expect(prepared.ozon?.rules).toMatchObject({ newBadge: true, monthlySalesMin: 200 })
+      expect(prepared.ozon?.rules.listedWithinDays).toBeUndefined()
+      expect(JSON.parse(prepared.ozon!.filters!)).toMatchObject({ groups: [{ mode: 'or', conditions: [{ field: 'newBadge' }, { field: 'sales', min: 200 }] }] })
+    }
+  })
+  it('uses the green Ozon badge, not the plugin image or recent listing date', async () => {
+    const { resultPromise, files } = startOzon(`
+  terms: "9901:5:+0%:1:pluginonly:2026-12-01;9902:5:+0%:1::2024-01-01;9903:5:+0%:0::2026-12-01"
+  review: false
+  favorite: false
+  rules: { newBadge: true, monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`)
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems().map((item) => item.sku)).toEqual(['9902'])
+    expect(files.readItems()[0].reasons).toBe('新品标')
+  }, 60_000)
   it('defaults Ozon verification to fifteen minutes and permits explicit overrides', () => {
     expect(ozonTask('  terms: "example"', 'timeout-default').ozon?.limits.antibotTimeout).toBe(900_000)
     expect(ozonTask('  terms: "example"\n  limits: { antibotTimeout: 15000 }', 'timeout-custom').ozon?.limits.antibotTimeout).toBe(15_000)
@@ -157,6 +292,24 @@ describe('ozon selection', () => {
     const result = await resultPromise
     expect(result).toMatchObject({ status: 'succeeded', items: 1, errors: 1 })
     expect(files.readItems()[0]).toMatchObject({ sku: '9911', favorited: true })
+  }, 90000)
+  it('respects each image approval limit in automatic review', async () => {
+    const sourceDir = join(paths.runs, 'image-source-auto')
+    const source = new RunFiles(sourceDir); source.init()
+    const image = source.artifactPath('downloads', 'image.png'); writeFileSync(image, TINY_PNG)
+    source.appendItem({ sheet: 'S', row: 1, name: '', cost: '', image, rotation: 0 })
+    fixture.nextSearchCards.push('9925:300:+10%:0;9926:300:+10%:0')
+    const { resultPromise, files } = startOzon(`
+  terms: image
+  imageRows: "` + source.itemsPath.replace(/\\/g, '/') + `"
+  maxPerImage: "1"
+  reviewMode: 自动审核
+  rules: { monthlySalesMin: 200 }
+  limits: { scrollTimes: 0 }
+`)
+    expect((await resultPromise).status).toBe('succeeded')
+    expect(files.readItems()).toHaveLength(1)
+    expect(readReview(files)?.candidates.map((c) => c.decision)).toEqual(['approved', 'skipped'])
   }, 90000)
   it('reads plugin-injected card data, matches a rule and favorites it without review', async () => {
     const { resultPromise, files } = startOzon(`

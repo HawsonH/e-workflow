@@ -463,6 +463,12 @@ export class WorkflowEngine {
         this.skuOwner = live.id
       }
       const inputs = resolveBindings(def.inputs, { params: live.params, upstream: this.upstreamFor(live) })
+      if (this.skuOwner === live.id && task.steps.some((s) => s.action === 'erpList') && inputs.source && !this.manager.filesOf(inputs.source).readItems().some((row) => /^\d+$/.test(String(row.sku ?? '')))) {
+        st.status = 'skipped'
+        st.error = '没有可上架的 SKU：候选未通过复核、收藏失败或已被 SKU 数据库排除'
+        st.finished_at = new Date().toISOString()
+        return true
+      }
       if (this.skuOwner === live.id && task.steps.some((s) => s.action === 'erpList') && Object.hasOwn(inputs, 'sku') && !inputs.sku.trim()) {
         st.status = 'skipped'
         st.error = '没有可上架的 SKU：候选未通过复核、收藏失败或已被 SKU 数据库排除'

@@ -22,6 +22,17 @@ function parsed(input: unknown): Workflow {
 }
 
 describe('workflow definition', () => {
+  it('keeps product review and SKU duplicate review independently configurable', () => {
+    for (const name of ['maozi-flow.json', 'image-follow-sell.json']) {
+      const workflow = parsed(JSON.parse(readFileSync(join(process.cwd(), 'workflows', name), 'utf8')))
+      expect(['人工审核', '自动审核']).toContain(workflow.inputs.reviewMode.default)
+      expect(['人工审核', '自动审核']).toContain(workflow.inputs.selectionReviewMode.default)
+      expect(workflow.nodes.find((n) => n.id === 'ozon')?.inputs.reviewMode).toBe('{{input.selectionReviewMode}}')
+      expect(workflow.nodes.find((n) => n.id === 'ozon')?.quick).toContain('reviewMode')
+      for (const id of ['sku_check', 'erp']) expect(workflow.nodes.find((n) => n.id === id)?.inputs.reviewMode).toBe('{{input.reviewMode}}')
+      expect(workflow.nodes.find((n) => n.id === 'erp')?.quick).toContain('reviewMode')
+    }
+  })
   it('hides updater backup copies while retaining normal workflows', () => {
     const dir = mkdtempSync(join(tmpdir(), 'workflow-backups-'))
     try {

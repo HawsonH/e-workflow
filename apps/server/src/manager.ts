@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { rename, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
@@ -27,6 +27,8 @@ import { runPricingTask } from './pricing-runner'
 import { runLotmiOrders, runOrderCost } from './lotmi-orders-runner'
 import { TaskLibrary } from './tasks'
 import { errMsg, HttpError, newRunId } from './util'
+import { exportListedProducts } from './listing-export'
+import { markPersistentLoginVerified } from './logins'
 
 export interface EnqueueOptions {
   file: string
@@ -129,6 +131,33 @@ export interface Session {
 
 const MAX_SESSIONS = 3
 const SESSION_IDLE_MS = 30 * 60_000
+
+/** Save open origins through CDP without Playwright opening foreground pages for previously visited origins. */
+async function quietStorageState(context: BrowserContext, previousFile: string): Promise<Awaited<ReturnType<BrowserContext['storageState']>>> {
+  type State = Awaited<ReturnType<BrowserContext['storageState']>>
+  let previous: State = { cookies: [], origins: [] }
+  try { previous = JSON.parse(readFileSync(previousFile, 'utf8')) as State } catch { /* first save */ }
+  const origins = new Map((previous.origins ?? []).map((entry) => [entry.origin, entry]))
+  for (const page of context.pages()) {
+    if (page.isClosed()) continue
+    const seen = new Set<string>()
+    for (const frame of page.frames()) {
+      try { const origin = new URL(frame.url()).origin; if (origin !== 'null') seen.add(origin) } catch { /* non-web frame */ }
+    }
+    if (!seen.size) continue
+    const cdp = await context.newCDPSession(page)
+    try {
+      await cdp.send('DOMStorage.enable')
+      for (const origin of seen) {
+        try {
+          const { entries } = await cdp.send('DOMStorage.getDOMStorageItems', { storageId: { securityOrigin: origin, isLocalStorage: true } })
+          origins.set(origin, { origin, localStorage: entries.map(([name, value]) => ({ name, value })) })
+        } catch { /* Preserve the last saved value if a frame navigated or is inaccessible. */ }
+      }
+    } finally { await cdp.detach().catch(() => undefined) }
+  }
+  return { cookies: await context.cookies(), origins: [...origins.values()] }
+}
 
 export class Manager {
   readonly events = new EventEmitter()
@@ -490,6 +519,17 @@ export class Manager {
       try { this.sku.record(job.id, files.readItems(), this.filesOf(job.skuSource).readItems()) }
       catch (e) { this.emitLog(job.id, files, 'error', 'SKU 数据库写入失败：' + errMsg(e)); final = { ...final, status: 'failed', error: 'SKU 数据库写入失败：' + errMsg(e) } }
     }
+    if (job.task.steps.some((s) => s.action === 'erpList')) {
+      try {
+        const source = job.skuSource ?? job.inputs.source
+        const products = source && SAFE_NAME.test(source) ? this.filesOf(source).readItems() : []
+        const count = exportListedProducts(files, files.readItems(), products)
+        this.emitLog(job.id, files, 'info', `已导出 ${count} 个确认上架商品：已上架商品.xlsx`)
+      } catch (e) {
+        this.emitLog(job.id, files, 'error', '上架商品表格导出失败：' + errMsg(e))
+        final = { ...final, status: 'failed', error: '上架商品表格导出失败：' + errMsg(e) }
+      }
+    }
     files.writeMeta({
       id: job.id,
       task: job.file,
@@ -601,6 +641,17 @@ export class Manager {
     const s = this.sessions.get(id)
     if (!s) throw new HttpError(404, 'session not found')
     if (!SAFE_NAME.test(profile)) throw new HttpError(400, 'invalid profile name')
+    if (!s.browser && profile !== s.profile) throw new HttpError(400, '此登录使用固定的浏览器配置，不能另存为其他名称')
+    if (!s.browser && profile === 'ali1688') {
+      const url = s.page.url()
+      const cookies = await s.context.cookies('https://www.1688.com/')
+      const now = Date.now() / 1000
+      const active = (name: string) => cookies.some((c) => c.name === name && c.value.trim() && (c.expires < 0 || c.expires > now))
+      if (/login\.|passport|signin|sign-in|punish|_____tmd_____|challenge|captcha/i.test(url) || !active('_nk_') || !active('cookie2')) {
+        s.saveError = '请先完成 1688 登录和安全验证，再保存登录态'
+        throw new HttpError(409, s.saveError)
+      }
+    }
     const sellerReady = profile !== 'ozon-seller-16' || (!/\/registration\/signin|\/auth\//i.test(s.page.url()) && (
       await s.page.locator('[data-onboarding-target="headerCompanyName"] .n2d-p9, .n2d-m2, [data-widget="currentSellerInfo"]').first().isVisible().catch(() => false) ||
       (new URL(s.page.url()).hostname === 'seller.lotmi-market.com' && /\/app\/products\/?$/i.test(new URL(s.page.url()).pathname) && await s.page.getByText(/商品列表|Список товаров/i).first().isVisible().catch(() => false))
@@ -614,9 +665,10 @@ export class Manager {
       const file = join(this.paths.profiles, `${profile}.json`)
       const tmp = join(this.paths.profiles, `.${profile}.${id}.tmp`)
       try {
-        const state = await s.context.storageState()
+        const state = await quietStorageState(s.context, file)
         await writeFile(tmp, JSON.stringify(state))
         await rename(tmp, file)
+        if (!s.browser) markPersistentLoginVerified(this.paths, profile)
         s.profile = profile
         s.savedAt = new Date().toISOString()
         s.saveError = null
