@@ -18,6 +18,7 @@ inputs:
   reviewMode: { label: SKU重复审核方式, description: 控制 SKU 数据库检查节点的重复提示；选品审核在 Ozon 选品节点单独设置。, type: choice, options: ["人工审核", "自动审核"], default: "人工审核" }
   shop: { label: 上架店铺, pick: shop }
   warehouse: { label: 仓库, description: 所选店铺名下的仓库。, default: "不选择仓库", pick: warehouse, of: shop }
+  stock: { label: 上架库存, description: 填入所选店铺的库存；上架成功后由 ERP 添加。, type: number, min: 0, step: 1, default: 20000 }
   priceFactor: { label: 售价倍数, description: 售价 = 原售价 x 这个倍数。, type: number, min: 0.01, max: 1000, default: 3 }
   strikeFactor: { label: 划线价倍数, description: 划线价 = 原售价 x 这个倍数，必须大于售价的倍数。, type: number, min: 0.01, max: 1000, default: 4.5 }
   finalButton: { label: 最后点击的按钮, description: 确定上架到Ozon = 真正上架，不可撤回；取 消 = 只演练不提交。, type: choice, options: ["确定上架到Ozon", "取 消"], default: "确定上架到Ozon" }
@@ -46,6 +47,7 @@ steps:
       source: "${input.source}"
       shop: "${input.shop}"
       warehouse: "${input.warehouse}"
+      stock: "${input.stock}"
       priceFactor: "${input.priceFactor}"
       strikeFactor: "${input.strikeFactor}"
       finalButton: "${input.finalButton}"

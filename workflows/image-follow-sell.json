@@ -109,7 +109,7 @@
       "id": "erp",
       "task": "maozi-batch-list.yaml",
       "join": "all",
-      "quick": ["reviewMode"],
+      "quick": ["reviewMode", "stock"],
       "inputs": {
         "reviewMode": "{{input.reviewMode}}",
         "shop": "{{input.shop}}",

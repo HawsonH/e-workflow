@@ -138,6 +138,7 @@ export interface ErpListArgs {
   warehouse: string
   priceFactor: number | string
   strikeFactor: number | string
+  stock?: number | string
   finalButton: string
   settle: number
   verifyTimeout: number
@@ -151,6 +152,7 @@ const erpListArgs: z.ZodType<ErpListArgs> = z.strictObject({
   warehouse: z.string().default('不选择仓库'),
   priceFactor: z.union([z.number(), z.string().min(1)]).default(3),
   strikeFactor: z.union([z.number(), z.string().min(1)]).default(4.5),
+  stock: z.union([z.number(), z.string()]).default(20000),
   finalButton: z.string().min(1).default('确定上架到Ozon'),
   settle: z.number().int().min(0).max(60_000).default(2_000),
   verifyTimeout: z.number().int().min(0).max(300_000).default(90_000),

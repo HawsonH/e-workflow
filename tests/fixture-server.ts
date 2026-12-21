@@ -79,7 +79,8 @@ export interface ErpFixture {
   /** Products of the fake favorites table. `listed` flips to true once a listing is submitted for it. */
   products: { sku: string; price: number; listed: boolean }[]
   /** Every submit of the dialog: the shops ticked and the rows as typed. */
-  submissions: { shops: string[]; warehouse: string; rows: { sku: string; price: string; strike: string }[] }[]
+  submissions: { shops: string[]; warehouse: string; stocks: Record<string, string>; rows: { sku: string; price: string; strike: string }[] }[]
+  stockMode: 'normal' | 'missing' | 'disabled' | 'reset'
   /** The fake `import_logs` records, newest last. */
   logs: { id: number; sku: string; import_status: string; error_msg: string; price: number; old_price: number; shop_name: string }[]
   /** What a submit does to the records: make a successful one (default), a failed one, or nothing at all. */
@@ -212,11 +213,13 @@ export async function startFixture(port = 0): Promise<Fixture> {
     submissions: [],
     logs: [],
     outcome: 'success',
+    stockMode: 'normal',
     reset() {
       erp.products = ERP_SKUS.map(([sku, price]) => ({ sku, price, listed: false }))
       erp.submissions = []
       erp.logs = [{ id: 500, sku: '1001', import_status: 'all_imported', error_msg: '', price: 1, old_price: 2, shop_name: 'old' }]
       erp.outcome = 'success'
+      erp.stockMode = 'normal'
     },
   }
   erp.reset()
@@ -678,14 +681,15 @@ function openDialog() {
   const shops = ['SDUFH', 'Hiiot 15', 'zqwanju shop']
   dialog.innerHTML =
     shops.map((s, i) => '<div class="shop-card"><label class="shop-card-checkbox ant-checkbox-wrapper' + (i === 0 ? ' ant-checkbox-wrapper-checked' : '') + '"><span>' + s + '</span></label>' +
-      '<div class="shop-warehouse-select" data-shop="' + s + '">仓库</div></div>').join('') +
+      '<div class="shop-warehouse-select" data-shop="' + s + '">仓库</div>' + ('${erp.stockMode}' === 'missing' ? '' : '<input placeholder="输入库存" ' + (i === 0 && '${erp.stockMode}' !== 'disabled' ? '' : 'disabled') + '>') + '</div>').join('') +
     '<div class="ant-select-dropdown ant-select-dropdown-hidden" id="wh-menu"><div class="ant-select-item-option"><div class="ant-select-item-option-content">不选择仓库</div></div><div class="ant-select-item-option"><div class="ant-select-item-option-content">ogl</div></div><div class="ant-select-item-option"><div class="ant-select-item-option-content">ozon ogl</div></div></div>' +
     '<button>一键生成</button><button>一键生成</button>' +
     '<table>' + chosen.map((p) => '<tr class="vxe-body--row" data-sku="' + p.sku + '"><td>1</td><td>SKU:' + p.sku + '</td><td><input class="code"></td><td>¥' + p.price + '</td>' +
       '<td><div class="ant-input-number"><input class="ant-input-number-input mine"></div></td><td><div class="ant-input-number"><input class="ant-input-number-input strike"></div></td><td>x</td></tr>').join('') + '</table>' +
     '<div id="err"></div><button id="cancel-btn">取 消</button><button id="ok-btn" class="ant-btn-primary">确定上架到Ozon</button>'
   document.body.append(dialog)
-  dialog.querySelectorAll('.shop-card-checkbox').forEach((l) => l.onclick = () => l.classList.toggle('ant-checkbox-wrapper-checked'))
+  dialog.querySelectorAll('.shop-card-checkbox').forEach((l) => l.onclick = () => { l.classList.toggle('ant-checkbox-wrapper-checked'); const input = l.closest('.shop-card').querySelector('input'); if (input) input.disabled = !l.classList.contains('ant-checkbox-wrapper-checked') || '${erp.stockMode}' === 'disabled' })
+  if ('${erp.stockMode}' === 'reset') dialog.querySelectorAll('input[placeholder="输入库存"]').forEach((i) => i.addEventListener('blur', () => { i.value = '' }))
   dialog.querySelectorAll('.shop-warehouse-select').forEach((w) => w.onclick = () => document.getElementById('wh-menu').classList.remove('ant-select-dropdown-hidden'))
   dialog.querySelectorAll('#wh-menu .ant-select-item-option').forEach((o) => o.onclick = () => { dialog.dataset.warehouse = o.textContent; document.getElementById('wh-menu').classList.add('ant-select-dropdown-hidden') })
   dialog.querySelectorAll('button').forEach((b) => { if (b.textContent === '一键生成') b.onclick = () => dialog.querySelectorAll('.code').forEach((c, i) => c.value = 'mz-' + i) })
@@ -703,7 +707,8 @@ function openDialog() {
     if (dialog.querySelector('.ant-form-item-has-error')) return
     const shops = [...dialog.querySelectorAll('.shop-card-checkbox.ant-checkbox-wrapper-checked span')].map((s) => s.textContent)
     const rows = [...dialog.querySelectorAll('tr.vxe-body--row')].map((r) => ({ sku: r.dataset.sku, price: r.querySelector('.mine').value, strike: r.querySelector('.strike').value }))
-    await fetch('/erp-submit', { method: 'POST', body: JSON.stringify({ shops, warehouse: dialog.dataset.warehouse || '', rows }) })
+    const stocks = Object.fromEntries([...dialog.querySelectorAll('.shop-card')].map((c) => [c.querySelector('.shop-card-checkbox span').textContent, c.querySelector('input[placeholder="输入库存"]')?.value || '']))
+    await fetch('/erp-submit', { method: 'POST', body: JSON.stringify({ shops, stocks, warehouse: dialog.dataset.warehouse || '', rows }) })
     dialog.remove()
     await load()
   }

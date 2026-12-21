@@ -136,7 +136,8 @@
         "finalButton": "{{input.finalButton}}"
       },
       "quick": [
-        "reviewMode"
+        "reviewMode",
+        "stock"
       ],
       "x": 940,
       "y": 100

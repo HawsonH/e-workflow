@@ -86,6 +86,7 @@ interface Opts {
   warehouse?: string
   priceFactor?: string
   strikeFactor?: string
+  stock?: string
   finalButton?: string
   source?: string
 }
@@ -104,6 +105,7 @@ steps:
       warehouse: ${JSON.stringify(o.warehouse ?? '不选择仓库')}
       priceFactor: ${JSON.stringify(o.priceFactor ?? '3')}
       strikeFactor: ${JSON.stringify(o.strikeFactor ?? '4.5')}
+      ${o.stock === undefined ? '' : 'stock: ' + JSON.stringify(o.stock)}
       finalButton: ${JSON.stringify(o.finalButton ?? FINAL_SUBMIT)}
       settle: 100
       verifyTimeout: 2000
@@ -131,6 +133,23 @@ async function run(skus: string, o: Opts = {}) {
 }
 
 describe('erpList: factors are checked before any page is touched', () => {
+  it('rejects invalid stock before submitting', async () => {
+    for (const stock of ['-1', '1.5', '9007199254740992']) {
+      const { result } = await run('1002', { stock })
+      expect(result.status).toBe('failed')
+      expect(result.error).toContain('库存必须是非负整数')
+    }
+    expect(fixture.erp.submissions).toHaveLength(0)
+  })
+
+  it.each(['missing', 'disabled', 'reset'] as const)('does not submit when stock control is %s', async (mode) => {
+    fixture.erp.stockMode = mode
+    const { result } = await run('1002')
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('库存')
+    expect(fixture.erp.submissions).toHaveLength(0)
+  })
+
   it('refuses a strike factor that is not above the price factor', async () => {
     const { result } = await run('1002', { priceFactor: '3', strikeFactor: '3' })
     expect(result.status).toBe('failed')
@@ -157,6 +176,7 @@ describe('erpList: real listing', () => {
     expect(items.every((item) => item.status === '上架成功')).toBe(true)
     expect(logs.join('\n')).toContain('开始第 2/2 组')
     expect(fixture.erp.submissions.flatMap((s) => s.rows)).toHaveLength(51)
+    expect(fixture.erp.submissions.every((s) => s.stocks['zqwanju shop'] === '20000')).toBe(true)
   }, 120_000)
 
   it('stops later groups when an earlier submission cannot be confirmed', async () => {
@@ -180,13 +200,14 @@ describe('erpList: real listing', () => {
     expect(items.map((item) => item.sku)).toEqual(['1002', '1003'])
   }, 60_000)
   it('lists several SKUs with one submit, each row priced from its own original price', async () => {
-    const { result, items, byStatus, files } = await run('1002,1003,1004', { warehouse: 'ogl' })
+    const { result, items, byStatus, files } = await run('1002,1003,1004', { warehouse: 'ogl', stock: '123' })
     expect(result).toMatchObject({ status: 'succeeded', items: 3, errors: 0 })
 
     expect(fixture.erp.submissions).toHaveLength(1)
     const sub = fixture.erp.submissions[0]
     // The dialog opened with SDUFH ticked: only the wanted shop may be left, and "ogl" must not turn into "ozon ogl".
     expect(sub.shops).toEqual(['zqwanju shop'])
+    expect(sub.stocks).toEqual({ SDUFH: '', 'Hiiot 15': '', 'zqwanju shop': '123' })
     expect(sub.warehouse).toBe('ogl')
     expect([...sub.rows].sort((a, b) => a.sku.localeCompare(b.sku))).toEqual([
       { sku: '1002', price: '60', strike: '90' },

@@ -78,6 +78,13 @@ function factorOf(v: number | string, name: string): number {
   return n
 }
 
+function stockOf(v: number | string | undefined): string {
+  const raw = String(v ?? 20000).trim()
+  const n = Number(raw)
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new Error('库存必须是非负整数，且不能超过安全整数范围')
+  return String(n)
+}
+
 const exactly = (text: string) => new RegExp(`^\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`)
 
 /* ---------------------------------------------------------------- favorites page */
@@ -189,7 +196,7 @@ interface Planned {
 async function fillDialog(
   env: ErpListEnv,
   ticked: string[],
-  o: { shop: string; warehouse: string; priceFactor: number; strikeFactor: number },
+  o: { shop: string; warehouse: string; stock: string; priceFactor: number; strikeFactor: number },
 ): Promise<Map<string, Planned>> {
   const { page } = env
   const dialog = page.locator(DIALOG)
@@ -222,6 +229,17 @@ async function fillDialog(
   if ((await option.count()) === 0) throw new Error(`店铺“${clip(o.shop, 40)}”下没有仓库“${clip(o.warehouse, 40)}”`)
   await option.first().click()
 
+  const stock = card.first().locator('input[placeholder="输入库存"]')
+  if (await stock.count() !== 1) throw new Error('所选店铺的库存输入框缺失或不唯一，没有提交上架')
+  try {
+    await stock.waitFor({ state: 'visible', timeout: env.timeout })
+    if (!(await stock.isEnabled())) throw new Error('库存输入框不可用')
+    await stock.fill(o.stock, { timeout: env.timeout })
+    await stock.press('Tab')
+  } catch (e) {
+    throw new Error('店铺“' + clip(o.shop, 40) + '”填写库存失败：' + errMsg(e).split('\n')[0] + '，没有提交上架')
+  }
+
   await dialog.locator('button:visible:has-text("一键生成")').first().click()
 
   const planned = new Map<string, Planned>()
@@ -247,6 +265,8 @@ async function fillDialog(
   } catch {
     throw new Error('弹窗的表单还有校验错误（例如划线价必须大于售价），没有提交')
   }
+  if ((await stock.inputValue()).trim() !== o.stock) throw new Error('所选店铺的库存填写未生效，没有提交上架')
+  env.log('info', '店铺“' + o.shop + '”本轮填写库存 ' + o.stock)
   return planned
 }
 
@@ -360,6 +380,7 @@ export async function runErpList(env: ErpListEnv, a: ErpListArgs): Promise<void>
 async function runErpGroup(env: ErpListEnv, a: ErpListArgs, skus: string[]): Promise<void> {
   const priceFactor = factorOf(a.priceFactor, 'priceFactor')
   const strikeFactor = factorOf(a.strikeFactor, 'strikeFactor')
+  const stock = stockOf(a.stock)
   if (strikeFactor <= priceFactor) throw new Error(`划线价的倍数（${strikeFactor}）必须大于售价的倍数（${priceFactor}）`)
   const finalLabel = finalButtonLabel(a.finalButton)
   const real = finalLabel === FINAL_SUBMIT
@@ -411,7 +432,7 @@ async function runErpGroup(env: ErpListEnv, a: ErpListArgs, skus: string[]): Pro
       const baseline = real ? await baselineOf(env, ticked) : new Map<string, number>()
 
       await env.page.locator('button.ant-btn-primary:has-text("批量上架")').first().click()
-      const planned = await fillDialog(env, ticked, { shop, warehouse, priceFactor, strikeFactor })
+      const planned = await fillDialog(env, ticked, { shop, warehouse, stock, priceFactor, strikeFactor })
       await env.shot(`listing-form-${round}`)
 
       await dismissNotifications(env.page)
